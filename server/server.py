@@ -1,0 +1,81 @@
+import socket
+import threading
+import struct
+
+HOST = "0.0.0.0"  # Tüm ağ arayüzlerini dinler
+PORT = 12345
+
+clients = []  # Bağlı istemcilerin soketlerini tutar
+lock = threading.Lock()
+
+def send_all(sock, data):
+    """Verinin ağ üzerinden eksiksiz gitmesini sağlar."""
+    total_sent = 0
+    while total_sent < len(data):
+        sent = sock.send(data[total_sent:])
+        if sent == 0:
+            raise RuntimeError("Soket bağlantısı koptu.")
+        total_sent += sent
+
+def forward_data(sender_sock, payload):
+    """Gelen veriyi diğer istemciye yönlendirir."""
+    with lock:
+        for client in clients:
+            if client != sender_sock:
+                try:
+                    # Önce 4 baytlık paket boyutunu, ardından veriyi gönder
+                    size_header = struct.pack("!I", len(payload))
+                    send_all(client, size_header + payload)
+                except Exception as e:
+                    print(f"[-] Yönlendirme hatası: {e}")
+
+def handle_client(client_sock, addr):
+    print(f"[+] Yeni bağlantı sağlandı: {addr}")
+    with lock:
+        clients.append(client_sock)
+
+    try:
+        while True:
+            # 1. Adım: 4 baytlık uzunluk başlığını oku
+            raw_size = client_sock.recv(4)
+            if not raw_size or len(raw_size) < 4:
+                break
+            msg_size = struct.unpack("!I", raw_size)[0]
+
+            # 2. Adım: Belirtilen boyuttaki paketi eksiksiz topla
+            payload = bytearray()
+            while len(payload) < msg_size:
+                packet = client_sock.recv(min(4096, msg_size - len(payload)))
+                if not packet:
+                    break
+                payload.extend(packet)
+
+            if len(payload) < msg_size:
+                break
+
+            # 3. Adım: Diğer istemciye yönlendir
+            forward_data(client_sock, bytes(payload))
+
+    except ConnectionResetError:
+        pass
+    finally:
+        print(f"[-] Bağlantı koptu: {addr}")
+        with lock:
+            if client_sock in clients:
+                clients.remove(client_sock)
+        client_sock.close()
+
+def start_server():
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind((HOST, PORT))
+    server.listen(2)
+    print(f"[*] Sunucu {PORT} portunda dinlemede...")
+
+    while True:
+        client_sock, addr = server.accept()
+        thread = threading.Thread(target=handle_client, args=(client_sock, addr), daemon=True)
+        thread.start()
+
+if __name__ == "__main__":
+    start_server()
