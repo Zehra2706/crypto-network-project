@@ -3,8 +3,10 @@ import threading
 import struct
 import json
 import os
+from rsa_handler import encrypt_aes_key_with_server_public
+import os
 
-SERVER_IP = "127.0.0.1"  # Aynı makinede test için 127.0.0.1
+SERVER_IP = "172.25.110.158"  # Aynı makinede test için 127.0.0.1
 PORT = 12345
 
 def send_all(sock, data):
@@ -72,7 +74,15 @@ def receive_messages(sock):
 
 def start_client():
     client_name = input("Kullanıcı Adı: ").strip()
+
+    print("\n--- Şifreleme Yöntemi Seçin ---")
+    print("1. RSA-2048")
+    print("2. Diffie-Hellman 2048")
+    print("3. ECC (ECDH)")
+    print("4. Kyber (ML-KEM-768)")
+    crypto_choice = input("Seçiminiz (1-4): ").strip()
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    
     try:
         sock.connect((SERVER_IP, PORT))
     except Exception as e:
@@ -80,10 +90,30 @@ def start_client():
         return
 
     print("[+] Sunucuya bağlanıldı. Mesaj yazabilir veya dosya göndermek için '/file <dosya_yolu>' yazabilirsiniz.")
-    
+    sock.sendall(client_name.encode('utf-8'))
+    sock.sendall(crypto_choice.encode('utf-8'))
+
+    # --- BURAYA EKLEYECEKSİN ---
+    if crypto_choice == '1':
+        print("[*] Sunucudan RSA Public Key bekleniyor...")
+        pub_key_size_data = sock.recv(4)
+        pub_key_size = int.from_bytes(pub_key_size_data, byteorder='big')
+        pem_public_key = sock.recv(pub_key_size)
+
+        # 16 baytlık rastgele AES oturum anahtarı üret
+        aes_key = os.urandom(16)
+
+        # Sunucunun public key'i ile AES anahtarını şifrele ve sunucuya yolla
+        encrypted_aes_key = encrypt_aes_key_with_server_public(pem_public_key, aes_key)
+        sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
+        sock.sendall(encrypted_aes_key)
+        print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi!")
+    # ---------------------------
+
     # Dinleme thread'i
     recv_thread = threading.Thread(target=receive_messages, args=(sock,), daemon=True)
     recv_thread.start()
+   
 
     while True:
         try:
