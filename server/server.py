@@ -2,6 +2,9 @@ import socket
 import threading
 import struct
 from rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key
+import sys
+import os
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 import os
 
@@ -34,38 +37,41 @@ def forward_data(sender_sock, payload):
 
 def handle_client(client_sock, addr):
     print(f"[+] Yeni bağlantı sağlandı: {addr}")
-    # İstemci adını ve şifreleme tercihini ilk başta alalım
+    
+    # Sırasıyla bilgileri alalım
     client_name = client_sock.recv(1024).decode('utf-8')
-    crypto_choice = client_sock.recv(1024).decode('utf-8')
-    print(f"[+] {client_name} bağlandı. Seçilen Yöntem: {crypto_choice}")
-
-    # Seçime göre ilgili fonksiyona yönlendirelim
-    if crypto_choice == '1':
-     print("[*] RSA-2048 anahtar değişimi başlatılıyor...")
-     private_key, public_key = generate_rsa_keys()
-     pem_public_key = get_public_key_pem(public_key)
+    mode_choice = client_sock.recv(1024).decode('utf-8')
     
-    # Public key boyutunu ve kendisini istemciye gönder
-     client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
-     client_sock.sendall(pem_public_key)
+    if mode_choice == '2':
+        crypto_choice = client_sock.recv(1024).decode('utf-8')
+        print(f"[+] {client_name} bağlandı. Mod: Güvenli Mod, Yöntem: {crypto_choice}")
 
-    # İstemciden şifreli AES anahtarını al ve çöz
-     size_data = client_sock.recv(4)
-     aes_key_size = int.from_bytes(size_data, byteorder='big')
-     encrypted_aes_key = client_sock.recv(aes_key_size)
-    
-     aes_key = decrypt_aes_key(private_key, encrypted_aes_key)
-     print(f"[+] RSA üzerinden AES anahtarı başarıyla alındı!")
-    elif crypto_choice == '2':
-        handle_dh_handshake(client_sock, client_name)
-    elif crypto_choice == '3':
-        handle_ecc_handshake(client_sock, client_name)
-    elif crypto_choice == '4':
-        handle_kyber_handshake(client_sock, client_name)
+        if crypto_choice == '1':
+            print("[*] RSA-2048 anahtar değişimi başlatılıyor...")
+            private_key, public_key = generate_rsa_keys()
+            pem_public_key = get_public_key_pem(public_key)
+
+            client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
+            client_sock.sendall(pem_public_key)
+
+            size_data = client_sock.recv(4)
+            aes_key_size = int.from_bytes(size_data, byteorder='big')
+            encrypted_aes_key = client_sock.recv(aes_key_size)
+
+            aes_key = decrypt_aes_key(private_key, encrypted_aes_key)
+            print(f"[+] RSA üzerinden AES anahtarı başarıyla alındı!")
+        elif crypto_choice == '2':
+            # handle_dh_handshake(client_sock, client_name)
+            pass
+        elif crypto_choice == '3':
+            # handle_ecc_handshake(client_sock, client_name)
+            pass
+        elif crypto_choice == '4':
+            # handle_kyber_handshake(client_sock, client_name)
+            pass
     else:
-        print("[-] Geçersiz şifreleme yöntemi seçildi!")
-        client_sock.close()
-        return
+        print(f"[+] {client_name} bağlandı. Mod: Güvensiz Mod (Şifrelemesiz)")
+
     with lock:
         clients.append(client_sock)
     

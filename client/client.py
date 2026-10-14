@@ -75,26 +75,37 @@ def receive_messages(sock):
 def start_client():
     client_name = input("Kullanıcı Adı: ").strip()
 
-    print("\n--- Şifreleme Yöntemi Seçin ---")
-    print("1. RSA-2048")
-    print("2. Diffie-Hellman 2048")
-    print("3. ECC (ECDH)")
-    print("4. Kyber (ML-KEM-768)")
-    crypto_choice = input("Seçiminiz (1-4): ").strip()
+    print("\n--- Çalışma Modu Seçin ---")
+    print("1. Güvensiz Mod (Şifresiz)")
+    print("2. Güvenli Mod (AES Şifreli)")
+    mode_choice = input("Seçiminiz (1/2): ").strip()
+
+    crypto_choice = "0"
+    if mode_choice == "2":
+        print("\n--- Şifreleme Yöntemi Seçin ---")
+        print("1. RSA-2048")
+        print("2. Diffie-Hellman 2048")
+        print("3. ECC (ECDH)")
+        print("4. Kyber (ML-KEM-768)")
+        crypto_choice = input("Seçiminiz (1-4): ").strip()
+
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    
+
     try:
         sock.connect((SERVER_IP, PORT))
     except Exception as e:
         print(f"[-] Sunucuya bağlanılamadı: {e}")
         return
 
-    print("[+] Sunucuya bağlanıldı. Mesaj yazabilir veya dosya göndermek için '/file <dosya_yolu>' yazabilirsiniz.")
+    print("[+] Sunucuya bağlanıldı.")
+    
+    # Sunucuya sırasıyla kullanıcı adını, mod seçimini ve kripto seçimini gönderiyoruz
     sock.sendall(client_name.encode('utf-8'))
+    sock.sendall(mode_choice.encode('utf-8'))
     sock.sendall(crypto_choice.encode('utf-8'))
 
-    # --- BURAYA EKLEYECEKSİN ---
-    if crypto_choice == '1':
+    # Eğer Güvenli Mod ve RSA (seçenek 1) seçildiyse anahtar değişimi yapılır
+    if mode_choice == "2" and crypto_choice == '1':
         print("[*] Sunucudan RSA Public Key bekleniyor...")
         pub_key_size_data = sock.recv(4)
         pub_key_size = int.from_bytes(pub_key_size_data, byteorder='big')
@@ -108,12 +119,10 @@ def start_client():
         sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
         sock.sendall(encrypted_aes_key)
         print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi!")
-    # ---------------------------
 
     # Dinleme thread'i
     recv_thread = threading.Thread(target=receive_messages, args=(sock,), daemon=True)
     recv_thread.start()
-   
 
     while True:
         try:
@@ -138,6 +147,5 @@ def start_client():
             break
 
     sock.close()
-
 if __name__ == "__main__":
     start_client()
