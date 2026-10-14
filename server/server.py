@@ -3,21 +3,21 @@ import threading
 import struct
 import sys
 import os
+import traceback
 
-# 1. Proje ana dizinini arama yoluna ekle (en başta olmalı)
+# 1. Proje ana dizinini arama yoluna ekle
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-# 2. crypto klasörünün altından import et
-from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key
+from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key, AESHandler
 
-HOST = "0.0.0.0"  # Tüm ağ arayüzlerini dinler
+HOST = "0.0.0.0"
 PORT = 12345
 
-clients = []  # Bağlı istemcilerin soketlerini tutar
+clients = []
+client_aes_keys = {}
 lock = threading.Lock()
 
 def send_all(sock, data):
-    """Verinin ağ üzerinden eksiksiz gitmesini sağlar."""
     total_sent = 0
     while total_sent < len(data):
         sent = sock.send(data[total_sent:])
@@ -25,82 +25,116 @@ def send_all(sock, data):
             raise RuntimeError("Soket bağlantısı koptu.")
         total_sent += sent
 
+def recv_exact(sock, num_bytes):
+    """Belirtilen bayt kadar veriyi eksiksiz toplar."""
+    data = bytearray()
+    while len(data) < num_bytes:
+        packet = sock.recv(num_bytes - len(data))
+        if not packet:
+            return None
+        data.extend(packet)
+    return bytes(data)
+
 def forward_data(sender_sock, payload):
-    """Gelen veriyi diğer istemciye yönlendirir (Sunucu içeriği bilmez, direkt iletir)."""
     with lock:
+        sender_key = client_aes_keys.get(sender_sock)
+
         for client in clients:
             if client != sender_sock:
                 try:
-                    # Önce 4 baytlık paket boyutunu, ardından şifreli veriyi gönder
-                    size_header = struct.pack("!I", len(payload))
-                    send_all(client, size_header + payload)
+                    target_key = client_aes_keys.get(client)
+                    
+                    if sender_key and target_key:
+                        # 1. Gönderenin anahtarı ile paketi çöz
+                        sender_aes = AESHandler(sender_key)
+                        decrypted_payload = sender_aes.decrypt_payload(payload)
+                        
+                        # 2. Alıcının anahtarı ile paketi tekrar şifrele
+                        target_aes = AESHandler(target_key)
+                        encrypted_payload = target_aes.encrypt_payload(decrypted_payload)
+                        
+                        size_header = struct.pack("!I", len(encrypted_payload))
+                        send_all(client, size_header + encrypted_payload)
+                    else:
+                        size_header = struct.pack("!I", len(payload))
+                        send_all(client, size_header + payload)
+
                 except Exception as e:
-                    print(f"[-] Yönlendirme hatası: {e}")
+                    print(f"[-] Yönlendirme hatası:")
+                    traceback.print_exc()
 
 def handle_client(client_sock, addr):
+    global active_mode, active_crypto_choice
     print(f"[+] Yeni bağlantı sağlandı: {addr}")
     
-    # Sırasıyla bilgileri alalım
-    client_name = client_sock.recv(1024).decode('utf-8').strip()
-    mode_choice = client_sock.recv(1).decode('utf-8').strip()
-    print(f"[DEBUG] Gelen Ham Mod Degeri: {repr(mode_choice)}")
-    
-    if mode_choice == '2':
-        crypto_choice = client_sock.recv(1).decode('utf-8').strip()
-        print(f"[+] {client_name} bağlandı. Mod: Güvenli Mod, Yöntem: {crypto_choice}")
-
-        if crypto_choice == '1':
-            print("[*] RSA-2048 anahtar değişimi başlatılıyor...")
-            private_key, public_key = generate_rsa_keys()
-            pem_public_key = get_public_key_pem(public_key)
-
-            # Public key boyutunu ve kendisini istemciye yolla
-            client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
-            client_sock.sendall(pem_public_key)
-
-            # İstemciden şifrelenmiş AES anahtarını al ve çöz
-            size_data = client_sock.recv(4)
-            aes_key_size = int.from_bytes(size_data, byteorder='big')
-            encrypted_aes_key = client_sock.recv(aes_key_size)
-
-            aes_key = decrypt_aes_key(private_key, encrypted_aes_key)
-            print(f"[+] RSA üzerinden AES anahtarı başarıyla alındı ve oturtuldu!")
-        elif crypto_choice == '2':
-            # Diffie-Hellman yöntemi buraya eklenecek
-            pass
-        elif crypto_choice == '3':
-            # ECC yöntemi buraya eklenecek
-            pass
-        elif crypto_choice == '4':
-            # Kyber yöntemi buraya eklenecek
-            pass
-    else:
-        print(f"[+] {client_name} bağlandı. Mod: Güvensiz Mod (Şifrelemesiz)")
-
-    with lock:
-        clients.append(client_sock)
-
     try:
+        # İsim, Mod ve Kripto seçimlerini oku
+        client_name = client_sock.recv(1024).decode('utf-8').strip()
+        mode_choice = recv_exact(client_sock, 1).decode('utf-8').strip()
+        crypto_choice = recv_exact(client_sock, 1).decode('utf-8').strip()
+
+        with lock:
+            # 1. KONTROL: Eğer odada zaten biri varsa ve modlar uyuşmuyorsa
+            if len(clients) > 0 and active_mode is not None:
+                if mode_choice != active_mode:
+                    error_msg = "[-] Hata: Karşı taraf Güvenli Modda çalışıyor. Lütfen siz de Güvenli Mod seçerek bağlanın." if active_mode == '2' else "[-] Hata: Karşı taraf Güvensiz Modda çalışıyor. Lütfen siz de Güvensiz Mod seçin."
+                    
+                    # İstemciye 1 baytlık 'E' (Error) kodu ve hata metnini gönder
+                    client_sock.sendall(b'E')
+                    client_sock.sendall(error_msg.encode('utf-8'))
+                    print(f"[-] Mod uyuşmazlığı: {client_name} ({mode_choice}) reddedildi. Beklenen mod: {active_mode}")
+                    client_sock.close()
+                    return
+            
+            # İlk bağlanan kullanıcıysa sunucunun modunu belirle
+            if len(clients) == 0:
+                active_mode = mode_choice
+                active_crypto_choice = crypto_choice
+
+        # Onay baytı (OK) gönder
+        client_sock.sendall(b'O')
+
+        # Güvenli Mod işlemleri
+        if mode_choice == '2':
+            print(f"[+] {client_name} bağlandı. Mod: Güvenli Mod, Yöntem: {crypto_choice}")
+
+            if crypto_choice == '1':
+                print("[*] RSA-2048 anahtar değişimi başlatılıyor...")
+                private_key, public_key = generate_rsa_keys()
+                pem_public_key = get_public_key_pem(public_key)
+
+                # Public key boyutunu ve kendisini gönder
+                client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
+                client_sock.sendall(pem_public_key)
+
+                # Şifreli AES anahtarını eksiksiz oku
+                size_data = recv_exact(client_sock, 4)
+                aes_key_size = int.from_bytes(size_data, byteorder='big')
+                encrypted_aes_key = recv_exact(client_sock, aes_key_size)
+
+                aes_key = decrypt_aes_key(private_key, encrypted_aes_key)
+                
+                with lock:
+                    client_aes_keys[client_sock] = aes_key
+                print(f"[+] RSA üzerinden AES anahtarı başarıyla alındı ve kaydedildi!")
+        else:
+            print(f"[+] {client_name} bağlandı. Mod: Güvensiz Mod (Şifrelemesiz)")
+
+        with lock:
+            clients.append(client_sock)
+
+        # Mesaj dinleme ve yönlendirme döngüsü
         while True:
-            # 1. Adım: 4 baytlık uzunluk başlığını oku
-            raw_size = client_sock.recv(4)
-            if not raw_size or len(raw_size) < 4:
+            raw_size = recv_exact(client_sock, 4)
+            if not raw_size:
                 break
             msg_size = struct.unpack("!I", raw_size)[0]
 
-            # 2. Adım: Belirtilen boyuttaki paketi eksiksiz topla (Şifreli veri)
-            payload = bytearray()
-            while len(payload) < msg_size:
-                packet = client_sock.recv(min(4096, msg_size - len(payload)))
-                if not packet:
-                    break
-                payload.extend(packet)
-
-            if len(payload) < msg_size:
+            payload = recv_exact(client_sock, msg_size)
+            if not payload:
                 break
 
-            # 3. Adım: Paketi hiç değiştirmeden diğer istemciye yönlendir
-            forward_data(client_sock, bytes(payload))
+            forward_data(client_sock, payload)
 
     except ConnectionResetError:
         pass
@@ -109,19 +143,24 @@ def handle_client(client_sock, addr):
         with lock:
             if client_sock in clients:
                 clients.remove(client_sock)
+            if client_sock in client_aes_keys:
+                del client_aes_keys[client_sock]
+            # Odadaki herkes çıktıysa sunucunun mod kilidini sıfırla
+            if len(clients) == 0:
+                active_mode = None
+                active_crypto_choice = None
         client_sock.close()
 
 def start_server():
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((HOST, PORT))
-    server.listen(2)
+    server.listen(5)
     print(f"[*] Sunucu {PORT} portunda dinlemede...")
 
     while True:
         client_sock, addr = server.accept()
-        thread = threading.Thread(target=handle_client, args=(client_sock, addr), daemon=True)
-        thread.start()
+        threading.Thread(target=handle_client, args=(client_sock, addr), daemon=True).start()
 
 if __name__ == "__main__":
     start_server()
