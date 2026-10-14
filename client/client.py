@@ -1,13 +1,21 @@
+import os
 import socket
+import sys
 import threading
 import struct
 import json
-import os
-from rsa_handler import encrypt_aes_key_with_server_public
-import os
 
-SERVER_IP = "172.25.110.158"  # Aynı makinede test için 127.0.0.1
+# 1. Proje ana dizinini arama yoluna ekle (en başta olmalı)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+# 2. crypto klasörünün altından import et (AESHandler'ı da ekledik)
+from crypto.rsa_handler import encrypt_aes_key_with_server_public, AESHandler
+
+SERVER_IP = "10.16.97.158"  # Aynı makinede test için 127.0.0.1
 PORT = 12345
+
+# Global AES yöneticisi (Güvenli modda dolacak)
+aes_handler = None
 
 def send_all(sock, data):
     total_sent = 0
@@ -20,8 +28,14 @@ def send_all(sock, data):
 def send_packet(sock, packet_type, payload_bytes, filename=None):
     """
     Paket Yapısı:
-    [4 byte Header Uzunluğu] + [JSON Header] + [Asıl Veri]
+    [4 byte Header Uzunluğu] + [JSON Header] + [Asıl Veri (Şifreli veya Düz)]
     """
+    global aes_handler
+
+    # EĞER GÜVENLİ MOD AKTİFSE ASIL VERİYİ (PAYLOAD) AES İLE ŞİFRELE
+    if aes_handler is not None:
+        payload_bytes = aes_handler.encrypt_payload(payload_bytes)
+
     header = {
         "type": packet_type,      # 'text' veya 'file'
         "filename": filename,
@@ -36,7 +50,9 @@ def send_packet(sock, packet_type, payload_bytes, filename=None):
     send_all(sock, total_size + full_payload)
 
 def receive_messages(sock):
-    """Sunucudan gelen yönlendirilmiş paketleri karşılar."""
+    """Sunucudan gelen yönlendirilmiş paketleri karşılar ve çözer."""
+    global aes_handler
+
     while True:
         try:
             # 1. Toplam payload uzunluğu
@@ -58,7 +74,16 @@ def receive_messages(sock):
             header_bytes = payload[4:4 + header_len]
             header = json.loads(header_bytes.decode('utf-8'))
 
-            content = payload[4 + header_len:]
+            # Şifreli/Düz içerik
+            content = bytes(payload[4 + header_len:])
+
+            # EĞER GÜVENLİ MOD AKTİFSE GELEN VERİYİ ÇÖZ
+            if aes_handler is not None:
+                try:
+                    content = aes_handler.decrypt_payload(content)
+                except Exception as dec_err:
+                    print(f"\n[-] Şifre çözme hatası: {dec_err}")
+                    continue
 
             if header["type"] == "text":
                 print(f"\n[Gelen Mesaj]: {content.decode('utf-8')}\n> ", end="")
@@ -73,6 +98,8 @@ def receive_messages(sock):
             break
 
 def start_client():
+    global aes_handler
+
     client_name = input("Kullanıcı Adı: ").strip()
 
     print("\n--- Çalışma Modu Seçin ---")
@@ -118,7 +145,10 @@ def start_client():
         encrypted_aes_key = encrypt_aes_key_with_server_public(pem_public_key, aes_key)
         sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
         sock.sendall(encrypted_aes_key)
-        print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi!")
+        
+        # İstemci tarafında AES yöneticisini aktif et
+        aes_handler = AESHandler(aes_key)
+        print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi ve şifreleme aktifleşti!")
 
     # Dinleme thread'i
     recv_thread = threading.Thread(target=receive_messages, args=(sock,), daemon=True)
@@ -147,5 +177,6 @@ def start_client():
             break
 
     sock.close()
+
 if __name__ == "__main__":
     start_client()
