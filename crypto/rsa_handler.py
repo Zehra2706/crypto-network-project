@@ -5,7 +5,7 @@ import os
 
 # 1. SUNUCU TARAFINDA ÇALIŞACAK FONKSİYONLAR
 def generate_rsa_keys():
-    """Sunucu için RSA-2048 anahtar çifti üretir."""
+    """Sunucu için RSA-048 anahtar çifti üretir."""
     private_key = rsa.generate_private_key(
         public_exponent=65537,
         key_size=2048

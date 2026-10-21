@@ -4,6 +4,7 @@ import struct
 import sys
 import os
 import traceback
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from crypto.diffie_helman_handler import (
     generate_dh_parameters,
     generate_dh_private_key,
@@ -15,7 +16,8 @@ from crypto.diffie_helman_handler import (
 # 1. Proje ana dizinini arama yoluna ekle
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key, AESHandler
+from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key
+from crypto.aes_handler import AESHandler
 
 HOST = "0.0.0.0"
 PORT = 12345
@@ -54,11 +56,11 @@ def forward_data(sender_sock, payload):
                     if sender_key and target_key:
                         # 1. Gönderenin anahtarı ile paketi çöz
                         sender_aes = AESHandler(sender_key)
-                        decrypted_payload = sender_aes.decrypt_payload(payload)
+                        decrypted_payload = sender_aes.decrypt(payload)
                         
                         # 2. Alıcının anahtarı ile paketi tekrar şifrele
                         target_aes = AESHandler(target_key)
-                        encrypted_payload = target_aes.encrypt_payload(decrypted_payload)
+                        encrypted_payload = target_aes.encrypt(decrypted_payload)
                         
                         size_header = struct.pack("!I", len(encrypted_payload))
                         send_all(client, size_header + encrypted_payload)

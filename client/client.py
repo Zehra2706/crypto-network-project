@@ -4,6 +4,7 @@ import sys
 import threading
 import struct
 import json
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 from crypto.diffie_helman_handler import (
     generate_dh_private_key,
     get_dh_public_bytes,
@@ -14,13 +15,12 @@ from crypto.diffie_helman_handler import (
 # 1. Proje ana dizinini arama yoluna ekle (en başta olmalı)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-# 2. crypto klasörünün altından import et (AESHandler'ı da ekledik)
-from crypto.rsa_handler import encrypt_aes_key_with_server_public, AESHandler
-
-SERVER_IP = "10.16.97.158"  # Aynı makinede test için 127.0.0.1
+from crypto.rsa_handler import encrypt_aes_key_with_server_public
+from crypto.aes_handler import AESHandler
+SERVER_IP = "10.184.88.158"  # Aynı makinede test için 127.0.0.1
 PORT = 12345
 
-# Global AES yöneticisi (Güvenli modda dolacak)
+
 aes_handler = None
 
 def send_all(sock, data):
@@ -46,13 +46,12 @@ def send_packet(sock, packet_type, payload_bytes, filename=None):
     }
     header_bytes = json.dumps(header).encode('utf-8')
     header_len = struct.pack("!I", len(header_bytes))
-
     # 2. Paketi ham olarak birleştir
     full_payload = header_len + header_bytes + payload_bytes
 
     # 3. Güvenli mod aktifse TÜM paketi şifrele
     if aes_handler is not None:
-        full_payload = aes_handler.encrypt_payload(full_payload)
+        full_payload = aes_handler.encrypt(full_payload)
 
     # 4. Toplam boyutu başa koyup gönder
     total_size = struct.pack("!I", len(full_payload))
@@ -86,7 +85,7 @@ def receive_messages(sock):
 
             # 3. Güvenli mod aktifse ÖNCE şifreyi çöz
             if aes_handler is not None:
-                payload = aes_handler.decrypt_payload(payload)
+                payload = aes_handler.decrypt(payload)
 
             # 4. Şifresi çözülmüş paketten Header ve İçeriği ayır
             header_len = struct.unpack("!I", payload[:4])[0]
