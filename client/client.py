@@ -4,22 +4,28 @@ import sys
 import threading
 import struct
 import json
+import time
+
+# 1. Proje ana dizinini arama yoluna ekle
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
 from crypto.diffie_helman_handler import (
     generate_dh_private_key,
     get_dh_public_bytes,
     load_peer_public_key,
     derive_shared_key,
 )
-
-# 1. Proje ana dizinini arama yoluna ekle (en başta olmalı)
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-
+from crypto.ecdh_handler import (
+    generate_ecdh_private_key,
+    get_ecdh_public_bytes,
+    load_peer_ecdh_public_key,
+    derive_ecdh_shared_key,
+)
 from crypto.rsa_handler import encrypt_aes_key_with_server_public
 from crypto.aes_handler import AESHandler
-SERVER_IP = "10.184.88.158"  # Aynı makinede test için 127.0.0.1
-PORT = 12345
 
+SERVER_IP = "127.0.0.1"  # Farklı makinede bağlanacaksan sunucu IP'sini yaz (örn: "10.184.88.158")
+PORT = 12345
 
 aes_handler = None
 
@@ -46,6 +52,7 @@ def send_packet(sock, packet_type, payload_bytes, filename=None):
     }
     header_bytes = json.dumps(header).encode('utf-8')
     header_len = struct.pack("!I", len(header_bytes))
+
     # 2. Paketi ham olarak birleştir
     full_payload = header_len + header_bytes + payload_bytes
 
@@ -56,6 +63,7 @@ def send_packet(sock, packet_type, payload_bytes, filename=None):
     # 4. Toplam boyutu başa koyup gönder
     total_size = struct.pack("!I", len(full_payload))
     send_all(sock, total_size + full_payload)
+    print(f"[*] Gönderilen toplam paket boyutu: {len(total_size + full_payload)} byte")
 
 def recv_exact(sock, num_bytes):
     data = bytearray()
@@ -105,6 +113,7 @@ def receive_messages(sock):
         except Exception as e:
             print(f"\n[-] Bağlantı sonlandı: {e}")
             break
+
 def start_client():
     global aes_handler
 
@@ -120,9 +129,8 @@ def start_client():
         print("\n--- Şifreleme Yöntemi Seçin ---")
         print("1. RSA-2048")
         print("2. Diffie-Hellman 2048")
-        print("3. ECC (ECDH)")
-        print("4. Kyber (ML-KEM-768)")
-        crypto_choice = input("Seçiminiz (1-4): ").strip()
+        print("3. ECC (ECDH - SECP256R1)")
+        crypto_choice = input("Seçiminiz (1-3): ").strip()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
@@ -148,52 +156,104 @@ def start_client():
         return
 
     if mode_choice == "2":
+        # ---------------- RSA-2048 ----------------
         if crypto_choice == '1':
-            # --- ZATEN VAR OLAN RSA BLOĞU ---
             print("[*] Sunucudan RSA Public Key bekleniyor...")
+            start_time = time.perf_counter()
+
             pub_key_size_data = recv_exact(sock, 4)
             pub_key_size = int.from_bytes(pub_key_size_data, byteorder='big')
             pem_public_key = recv_exact(sock, pub_key_size)
             
+            # Rastgele 256-bit AES anahtarı üret ve RSA ile şifrele
             aes_key = os.urandom(32)
+            enc_start = time.perf_counter()
             encrypted_aes_key = encrypt_aes_key_with_server_public(pem_public_key, aes_key)
+            enc_time = (time.perf_counter() - enc_start) * 1000
+
             sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
             sock.sendall(encrypted_aes_key)
             
             aes_handler = AESHandler(aes_key)
-            print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi ve şifreleme aktifleşti!")
+            total_time = (time.perf_counter() - start_time) * 1000
 
+            print(f"[METRİK] Alınan RSA Public Key Boyutu: {pub_key_size} byte")
+            print(f"[METRİK] Gönderilen Şifreli AES Boyutu: {len(encrypted_aes_key)} byte")
+            print(f"[METRİK] AES Şifreleme Süresi: {enc_time:.2f} ms")
+            print(f"[METRİK] Toplam RSA El Sıkışma Süresi: {total_time:.2f} ms")
+            print("[+] AES şifreleme başarıyla aktifleşti!")
+
+        # ------------ Diffie-Hellman 2048 ------------
         elif crypto_choice == '2':
-            # --- YENİ EKLENECEK DIFFIE-HELLMAN BLOĞU ---
             print("[*] Sunucudan Diffie-Hellman Public Key bekleniyor...")
-            
+            start_time = time.perf_counter()
+
             # 1. Sunucunun DH Public Key'ini al
             server_pub_size_data = recv_exact(sock, 4)
             server_pub_size = int.from_bytes(server_pub_size_data, byteorder='big')
             server_dh_public_pem = recv_exact(sock, server_pub_size)
             
-            # 2. Kendi DH anahtar çiftimizi üretmek için sunucunun gönderdiği parametreleri kullanıyoruz 
-            # (Not: cryptography kütüphanesi standart parametreleri otomatik uyarlar veya 
-            # load_peer_public_key ile doğrudan curve/parametreler üzerinden türetme yapılabilir)
             server_dh_public_key = load_peer_public_key(server_dh_public_pem)
             
-            # Parametreleri sunucunun public key'inden alarak kendi private key'imizi üretiyoruz
+            # 2. İstemci kendi DH anahtarını üretir
+            key_gen_start = time.perf_counter()
             client_dh_private = generate_dh_private_key(server_dh_public_key.parameters())
             client_dh_public_bytes = get_dh_public_bytes(client_dh_private)
-            
-            # 3. Kendi Public Key'imizi sunucuya gönderiyoruz
+            key_gen_time = (time.perf_counter() - key_gen_start) * 1000
+
+            # 3. Kendi Public Key'ini sunucuya gönder
             sock.sendall(len(client_dh_public_bytes).to_bytes(4, byteorder='big'))
             sock.sendall(client_dh_public_bytes)
             
-            # 4. Ortak gizli anahtarı türetiyoruz
+            # 4. Ortak gizli anahtarı türet
             aes_key = derive_shared_key(client_dh_private, server_dh_public_key)
-            
             aes_handler = AESHandler(aes_key)
-            print("[+] Diffie-Hellman ortak anahtarı türetildi ve AES şifreleme aktifleştirildi!")
+            total_time = (time.perf_counter() - start_time) * 1000
+
+            print(f"[METRİK] Sunucudan Alınan DH Public Key: {server_pub_size} byte")
+            print(f"[METRİK] Gönderilen DH Public Key: {len(client_dh_public_bytes)} byte")
+            print(f"[METRİK] DH Anahtar Üretim Süresi: {key_gen_time:.2f} ms")
+            print(f"[METRİK] Toplam DH Değişim Süresi: {total_time:.2f} ms")
+            print("[+] Diffie-Hellman ortak anahtarı türetildi ve AES aktifleşti!")
+
+        # ---------------- ECC (ECDH) ----------------
+        elif crypto_choice == '3':
+            print("[*] Sunucudan ECDH Public Key bekleniyor...")
+            start_time = time.perf_counter()
+
+            # 1. Sunucudan ECDH Public Key'i al
+            server_pub_size_data = recv_exact(sock, 4)
+            server_pub_size = int.from_bytes(server_pub_size_data, byteorder='big')
+            server_ecdh_public_pem = recv_exact(sock, server_pub_size)
+            
+            server_ecdh_public_key = load_peer_ecdh_public_key(server_ecdh_public_pem)
+
+            # 2. İstemci kendi ECDH anahtarını üretir
+            key_gen_start = time.perf_counter()
+            client_ecdh_private = generate_ecdh_private_key()
+            client_ecdh_public_bytes = get_ecdh_public_bytes(client_ecdh_private)
+            key_gen_time = (time.perf_counter() - key_gen_start) * 1000
+
+            # 3. Kendi açık anahtarını sunucuya gönder
+            sock.sendall(len(client_ecdh_public_bytes).to_bytes(4, byteorder='big'))
+            sock.sendall(client_ecdh_public_bytes)
+
+            # 4. Ortak anahtarı türet
+            aes_key = derive_ecdh_shared_key(client_ecdh_private, server_ecdh_public_key)
+            aes_handler = AESHandler(aes_key)
+            total_time = (time.perf_counter() - start_time) * 1000
+
+            print(f"[METRİK] Sunucudan Alınan ECDH Public Key: {server_pub_size} byte")
+            print(f"[METRİK] Gönderilen ECDH Public Key: {len(client_ecdh_public_bytes)} byte")
+            print(f"[METRİK] ECDH Anahtar Üretim Süresi: {key_gen_time:.2f} ms")
+            print(f"[METRİK] Toplam ECDH Değişim Süresi: {total_time:.2f} ms")
+            print("[+] ECDH ortak anahtarı türetildi ve AES aktifleşti!")
 
     # Dinleme thread'i
     recv_thread = threading.Thread(target=receive_messages, args=(sock,), daemon=True)
     recv_thread.start()
+
+    print("\n--- Mesaj gönderebilir veya dosya için '/file dosya_yolu' yazabilirsiniz ---\n")
 
     while True:
         try:
@@ -210,7 +270,7 @@ def start_client():
                 with open(filepath, "rb") as f:
                     file_data = f.read()
                 send_packet(sock, "file", file_data, filename=filename)
-                print(f"[+] '{filename}' sunucuya gönderildi.")
+                print(f"[+] '{filename}' ({len(file_data)} bayt) sunucuya gönderildi.")
             else:
                 formatted_msg = f"{client_name}: {msg}"
                 send_packet(sock, "text", formatted_msg.encode('utf-8'))
@@ -218,5 +278,6 @@ def start_client():
             break
 
     sock.close()
+
 if __name__ == "__main__":
     start_client()
