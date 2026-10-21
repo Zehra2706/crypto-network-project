@@ -4,6 +4,12 @@ import sys
 import threading
 import struct
 import json
+from crypto.diffie_helman_handler import (
+    generate_dh_private_key,
+    get_dh_public_bytes,
+    load_peer_public_key,
+    derive_shared_key,
+)
 
 # 1. Proje ana dizinini arama yoluna ekle (en başta olmalı)
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -142,24 +148,49 @@ def start_client():
         sock.close()
         return
 
-    # Eğer Güvenli Mod ve RSA (seçenek 1) seçildiyse anahtar değişimi yapılır
-    if mode_choice == "2" and crypto_choice == '1':
-        print("[*] Sunucudan RSA Public Key bekleniyor...")
-        pub_key_size_data = recv_exact(sock, 4)
-        pub_key_size = int.from_bytes(pub_key_size_data, byteorder='big')
-        pem_public_key = recv_exact(sock, pub_key_size)
+    if mode_choice == "2":
+        if crypto_choice == '1':
+            # --- ZATEN VAR OLAN RSA BLOĞU ---
+            print("[*] Sunucudan RSA Public Key bekleniyor...")
+            pub_key_size_data = recv_exact(sock, 4)
+            pub_key_size = int.from_bytes(pub_key_size_data, byteorder='big')
+            pem_public_key = recv_exact(sock, pub_key_size)
+            
+            aes_key = os.urandom(32)
+            encrypted_aes_key = encrypt_aes_key_with_server_public(pem_public_key, aes_key)
+            sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
+            sock.sendall(encrypted_aes_key)
+            
+            aes_handler = AESHandler(aes_key)
+            print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi ve şifreleme aktifleşti!")
 
-        # 32 baytlık rastgele AES oturum anahtarı üret
-        aes_key = os.urandom(32)
-
-        # Sunucunun public key'i ile AES anahtarını şifrele ve sunucuya yolla
-        encrypted_aes_key = encrypt_aes_key_with_server_public(pem_public_key, aes_key)
-        sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
-        sock.sendall(encrypted_aes_key)
-        
-        # İstemci tarafında AES yöneticisini aktif et
-        aes_handler = AESHandler(aes_key)
-        print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi ve şifreleme aktifleşti!")
+        elif crypto_choice == '2':
+            # --- YENİ EKLENECEK DIFFIE-HELLMAN BLOĞU ---
+            print("[*] Sunucudan Diffie-Hellman Public Key bekleniyor...")
+            
+            # 1. Sunucunun DH Public Key'ini al
+            server_pub_size_data = recv_exact(sock, 4)
+            server_pub_size = int.from_bytes(server_pub_size_data, byteorder='big')
+            server_dh_public_pem = recv_exact(sock, server_pub_size)
+            
+            # 2. Kendi DH anahtar çiftimizi üretmek için sunucunun gönderdiği parametreleri kullanıyoruz 
+            # (Not: cryptography kütüphanesi standart parametreleri otomatik uyarlar veya 
+            # load_peer_public_key ile doğrudan curve/parametreler üzerinden türetme yapılabilir)
+            server_dh_public_key = load_peer_public_key(server_dh_public_pem)
+            
+            # Parametreleri sunucunun public key'inden alarak kendi private key'imizi üretiyoruz
+            client_dh_private = generate_dh_private_key(server_dh_public_key.parameters())
+            client_dh_public_bytes = get_dh_public_bytes(client_dh_private)
+            
+            # 3. Kendi Public Key'imizi sunucuya gönderiyoruz
+            sock.sendall(len(client_dh_public_bytes).to_bytes(4, byteorder='big'))
+            sock.sendall(client_dh_public_bytes)
+            
+            # 4. Ortak gizli anahtarı türetiyoruz
+            aes_key = derive_shared_key(client_dh_private, server_dh_public_key)
+            
+            aes_handler = AESHandler(aes_key)
+            print("[+] Diffie-Hellman ortak anahtarı türetildi ve AES şifreleme aktifleştirildi!")
 
     # Dinleme thread'i
     recv_thread = threading.Thread(target=receive_messages, args=(sock,), daemon=True)

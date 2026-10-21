@@ -4,6 +4,13 @@ import struct
 import sys
 import os
 import traceback
+from crypto.diffie_helman_handler import (
+    generate_dh_parameters,
+    generate_dh_private_key,
+    get_dh_public_bytes,
+    load_peer_public_key,
+    derive_shared_key,
+)
 
 # 1. Proje ana dizinini arama yoluna ekle
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
@@ -95,28 +102,52 @@ def handle_client(client_sock, addr):
         client_sock.sendall(b'O')
 
         # Güvenli Mod işlemleri
-        if mode_choice == '2':
+        # Güvenli Mod işlemleri
+        if mode_choice == "2":
             print(f"[+] {client_name} bağlandı. Mod: Güvenli Mod, Yöntem: {crypto_choice}")
 
             if crypto_choice == '1':
+                # --- ZATEN VAR OLAN RSA BLOĞU ---
                 print("[*] RSA-2048 anahtar değişimi başlatılıyor...")
                 private_key, public_key = generate_rsa_keys()
                 pem_public_key = get_public_key_pem(public_key)
-
-                # Public key boyutunu ve kendisini gönder
-                client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
+                client_sock.sendall(len(pem_public_key).bytes(4, byteorder='big'))
                 client_sock.sendall(pem_public_key)
-
-                # Şifreli AES anahtarını eksiksiz oku
+                
                 size_data = recv_exact(client_sock, 4)
                 aes_key_size = int.from_bytes(size_data, byteorder='big')
                 encrypted_aes_key = recv_exact(client_sock, aes_key_size)
-
                 aes_key = decrypt_aes_key(private_key, encrypted_aes_key)
                 
                 with lock:
                     client_aes_keys[client_sock] = aes_key
-                print(f"[+] RSA üzerinden AES anahtarı başarıyla alındı ve kaydedildi!")
+                print("[+] RSA üzerinden AES anahtarı başarıyla alındı ve kaydedildi!")
+
+            elif crypto_choice == '2':
+                # --- YENİ EKLENECEK DIFFIE-HELLMAN BLOĞU ---
+                print("[*] Diffie-Hellman anahtar değişimi başlatılıyor...")
+                
+                # 1. DH parametreleri ve sunucu anahtarları üretilir
+                dh_params = generate_dh_parameters()
+                server_dh_private = generate_dh_private_key(dh_params)
+                server_dh_public_bytes = get_dh_public_bytes(server_dh_private)
+                
+                # 2. Sunucunun Public Key'ini istemciye gönder
+                client_sock.sendall(len(server_dh_public_bytes).to_bytes(4, byteorder='big'))
+                client_sock.sendall(server_dh_public_bytes)
+                
+                # 3. İstemciden gelen Public Key'i al
+                client_pub_size_data = recv_exact(client_sock, 4)
+                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
+                client_dh_public_pem = recv_exact(client_sock, client_pub_size)
+                
+                # 4. İstemci public key'ini yükle ve ortak anahtarı (Shared Secret) türet
+                client_dh_public_key = load_peer_public_key(client_dh_public_pem)
+                aes_key = derive_shared_key(server_dh_private, client_dh_public_key)
+                
+                with lock:
+                    client_aes_keys[client_sock] = aes_key
+                print("[+] Diffie-Hellman ile ortak AES anahtarı başarıyla türetildi!")
         else:
             print(f"[+] {client_name} bağlandı. Mod: Güvensiz Mod (Şifrelemesiz)")
 
