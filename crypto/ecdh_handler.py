@@ -26,7 +26,7 @@ def derive_ecdh_shared_key(private_key, peer_public_key) -> bytes:
     shared_point = private_key.exchange(ec.ECDH(), peer_public_key)
     derived_aes_key = HKDF(
         algorithm=hashes.SHA256(),
-        length=32,
+        length=16,
         salt=None,
         info=b'handshake data'
     ).derive(shared_point)
