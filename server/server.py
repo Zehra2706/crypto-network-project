@@ -7,6 +7,7 @@ import time
 import json
 import traceback
 
+# 1. Proje ana dizinini EN BAŞTA arama yoluna ekle
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from crypto.diffie_helman_handler import (
@@ -15,6 +16,12 @@ from crypto.diffie_helman_handler import (
     get_dh_public_bytes,
     load_peer_public_key,
     derive_shared_key,
+)
+from crypto.ecdh_handler import (
+    generate_ecdh_private_key,
+    get_ecdh_public_bytes,
+    load_peer_ecdh_public_key,
+    derive_ecdh_shared_key,
 )
 from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key
 from crypto.ml_kem_handler import generate_ml_kem_keypair, decapsulate_ml_kem
@@ -29,6 +36,10 @@ lock = threading.Lock()
 
 active_mode = None
 active_crypto_choice = None
+
+# Dosyaların kaydedileceği klasör
+SERVER_STORAGE_DIR = os.path.join(os.path.dirname(__file__), "server_received")
+os.makedirs(SERVER_STORAGE_DIR, exist_ok=True)
 
 def send_all(sock, data):
     total_sent = 0
@@ -48,50 +59,58 @@ def recv_exact(sock, num_bytes):
         data.extend(packet)
     return bytes(data)
 
+def inspect_and_save_payload(payload_bytes: bytes, client_name: str):
+    """Hem Güvenli hem Güvensiz modda gelen JSON paketini çözer, ekrana basar veya kaydeder."""
+    try:
+        header_len = struct.unpack("!I", payload_bytes[:4])[0]
+        header_bytes = payload_bytes[4:4 + header_len]
+        header = json.loads(header_bytes.decode('utf-8'))
+        content = payload_bytes[4 + header_len:]
+
+        if header.get("type") == "text":
+            print(f"\n[SUNUCU LOG] Gelen Mesaj ({client_name}): {content.decode('utf-8')}")
+        elif header.get("type") == "file":
+            filename = header.get("filename", "isimsiz_dosya.pdf")
+            server_saved_name = os.path.join(SERVER_STORAGE_DIR, "sunucu_kayit_" + filename)
+            with open(server_saved_name, "wb") as f:
+                f.write(content)
+            print(f"\n[SUNUCU LOG] Dosya Alındı ve Kaydedildi ({client_name}): {server_saved_name} ({len(content)} bayt)")
+    except Exception as parse_err:
+        print(f"[-] Paket çözümleme/loglama hatası: {parse_err}")
+
 def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
     with lock:
         sender_key = client_aes_keys.get(sender_sock)
 
+        # Gönderici şifreli moddaysa veriyi çöz, güvensiz moddaysa veri zaten açıktır
+        if sender_key:
+            try:
+                sender_aes = AESHandler(sender_key)
+                decrypted_payload = sender_aes.decrypt(payload)
+            except Exception as e:
+                print(f"[-] Şifre çözme hatası: {e}")
+                return
+        else:
+            decrypted_payload = payload
+
+        # Sunucu tarafında içeriği oku ve dosyaysa kaydet (Her iki mod için çalışır)
+        inspect_and_save_payload(decrypted_payload, client_name)
+
+        # Diğer istemcilere yönlendir
         for client in clients:
             if client != sender_sock:
                 try:
                     target_key = client_aes_keys.get(client)
-                    
                     if sender_key and target_key:
-                        # 1. Gönderenin anahtarı ile paketi çöz (Sunucunun da okuyabilmesi için)
-                        sender_aes = AESHandler(sender_key)
-                        decrypted_payload = sender_aes.decrypt(payload)
-                        
-                        # --- SUNUCU TARAFINDA İÇERİĞİ OKUMA VE KAYDETME ---
-                        try:
-                            header_len = struct.unpack("!I", decrypted_payload[:4])[0]
-                            header_bytes = decrypted_payload[4:4 + header_len]
-                            header = json.loads(header_bytes.decode('utf-8'))
-                            content = decrypted_payload[4 + header_len:]
-
-                            if header["type"] == "text":
-                                print(f"\n[SUNUCU LOG] Gelen Mesaj ({client_name}): {content.decode('utf-8')}")
-                            elif header["type"] == "file":
-                                server_saved_name = "sunucu_kayit_" + header["filename"]
-                                with open(server_saved_name, "wb") as f:
-                                    f.write(content)
-                                print(f"\n[SUNUCU LOG] Dosya Alındı ve Kaydedildi: {server_saved_name} ({len(content)} bayt)")
-                        except Exception as parse_err:
-                            print(f"[-] Paket çözümleme/loglama hatası: {parse_err}")
-                        # ------------------------------------------------
-
-                        # 2. Alıcının anahtarı ile paketi tekrar şifrele ve ilet
                         target_aes = AESHandler(target_key)
                         encrypted_payload = target_aes.encrypt(decrypted_payload)
-                        
                         size_header = struct.pack("!I", len(encrypted_payload))
                         send_all(client, size_header + encrypted_payload)
                     else:
-                        size_header = struct.pack("!I", len(payload))
-                        send_all(client, size_header + payload)
-
-                except Exception as e:
-                    print(f"[-] Yönlendirme hatası:")
+                        size_header = struct.pack("!I", len(decrypted_payload))
+                        send_all(client, size_header + decrypted_payload)
+                except Exception:
+                    print("[-] Yönlendirme hatası:")
                     traceback.print_exc()
 
 def handle_client(client_sock, addr):
@@ -100,7 +119,6 @@ def handle_client(client_sock, addr):
     
     client_name = "Bilinmeyen"
     try:
-        # İsim, Mod ve Kripto seçimlerini oku
         client_name = client_sock.recv(1024).decode('utf-8').strip()
         mode_choice = recv_exact(client_sock, 1).decode('utf-8').strip()
         crypto_choice = recv_exact(client_sock, 1).decode('utf-8').strip()
@@ -141,7 +159,7 @@ def handle_client(client_sock, addr):
                 encrypted_aes_key = recv_exact(client_sock, aes_key_size)
                 
                 dec_start = time.perf_counter()
-                aes_key = decrypt_aes_key(private_key, encrypted_aes_key)
+                aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]  # AES-128
                 dec_time = (time.perf_counter() - dec_start) * 1000
                 total_time = (time.perf_counter() - start_time) * 1000
 
@@ -172,7 +190,7 @@ def handle_client(client_sock, addr):
                 
                 deriv_start = time.perf_counter()
                 client_dh_public_key = load_peer_public_key(client_dh_public_pem)
-                aes_key = derive_shared_key(server_dh_private, client_dh_public_key)
+                aes_key = derive_shared_key(server_dh_private, client_dh_public_key)[:16]  # AES-128
                 deriv_time = (time.perf_counter() - deriv_start) * 1000
                 total_time = (time.perf_counter() - start_time) * 1000
 
@@ -184,6 +202,36 @@ def handle_client(client_sock, addr):
                 print(f"[METRİK [SERVER]] Anahtar Üretim Süresi: {gen_time:.2f} ms")
                 print(f"[METRİK [SERVER]] Ortak Sır Türetme Süresi: {deriv_time:.2f} ms")
                 print(f"[METRİK [SERVER]] Toplam DH El Sıkışma Süresi: {total_time:.2f} ms")
+
+            elif crypto_choice == '3':
+                # --- ECC (ECDH) METRİKLERİ ---
+                print("[*] ECC (ECDH) anahtar değişimi başlatılıyor...")
+                gen_start = time.perf_counter()
+                server_ecdh_private = generate_ecdh_private_key()
+                server_ecdh_public_bytes = get_ecdh_public_bytes(server_ecdh_private)
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                client_sock.sendall(len(server_ecdh_public_bytes).to_bytes(4, byteorder='big'))
+                client_sock.sendall(server_ecdh_public_bytes)
+
+                client_pub_size_data = recv_exact(client_sock, 4)
+                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
+                client_ecdh_public_pem = recv_exact(client_sock, client_pub_size)
+
+                deriv_start = time.perf_counter()
+                client_ecdh_public_key = load_peer_ecdh_public_key(client_ecdh_public_pem)
+                aes_key = derive_ecdh_shared_key(server_ecdh_private, client_ecdh_public_key)[:16]  # AES-128
+                deriv_time = (time.perf_counter() - deriv_start) * 1000
+                total_time = (time.perf_counter() - start_time) * 1000
+
+                with lock:
+                    client_aes_keys[client_sock] = aes_key
+
+                print(f"[METRİK [SERVER]] Gönderilen ECDH Public Key Boyutu: {len(server_ecdh_public_bytes)} byte")
+                print(f"[METRİK [SERVER]] Alınan ECDH Public Key Boyutu: {client_pub_size} byte")
+                print(f"[METRİK [SERVER]] Anahtar Üretim Süresi: {gen_time:.2f} ms")
+                print(f"[METRİK [SERVER]] Ortak Sır Türetme Süresi: {deriv_time:.2f} ms")
+                print(f"[METRİK [SERVER]] Toplam ECC El Sıkışma Süresi: {total_time:.2f} ms")
 
             elif crypto_choice == '4':
                 # --- ML-KEM-768 METRİKLERİ ---
@@ -200,7 +248,7 @@ def handle_client(client_sock, addr):
                 ciphertext = recv_exact(client_sock, cipher_size)
                 
                 dec_start = time.perf_counter()
-                aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)
+                aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]  # AES-128
                 dec_time = (time.perf_counter() - dec_start) * 1000
                 total_time = (time.perf_counter() - start_time) * 1000
 
