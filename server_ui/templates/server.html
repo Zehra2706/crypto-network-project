@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sunucu Kontrol Paneli | Güvenli Haberleşme</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="/static/js/socket.io.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Inter',sans-serif;background:#0a0d14;color:#e2e8f0;min-height:100vh;overflow:hidden}
+
+  /* TOP BAR */
+  .topbar{background:linear-gradient(135deg,#0f1623 0%,#161d2e 100%);border-bottom:1px solid #1e2a3a;padding:0 20px;height:52px;display:flex;align-items:center;gap:14px;flex-shrink:0}
+  .topbar-logo{font-size:15px;font-weight:700;color:#60a5fa;letter-spacing:0.3px;display:flex;align-items:center;gap:8px}
+  .topbar-logo::before{content:'🛡';font-size:16px}
+  .topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .status-pill{display:flex;align-items:center;gap:5px;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid;transition:all 0.3s}
+  .status-pill.open{background:rgba(16,185,129,0.1);border-color:#10b981;color:#34d399}
+  .status-pill.closed{background:rgba(239,68,68,0.1);border-color:#ef4444;color:#f87171}
+  .dot{width:7px;height:7px;border-radius:50%}
+  .open .dot{background:#34d399;animation:blink 1.6s infinite}
+  .closed .dot{background:#f87171}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0.3}}
+  .hdr-count{font-size:12px;color:#94a3b8;padding:4px 10px;background:#1e2a3a;border-radius:12px}
+
+  /* LAYOUT */
+  .layout{display:grid;grid-template-columns:260px 1fr 290px;gap:0;height:calc(100vh - 52px);overflow:hidden}
+  .col{display:flex;flex-direction:column;overflow:hidden}
+  .col.left{border-right:1px solid #1e2a3a;background:#0d1420}
+  .col.right{border-left:1px solid #1e2a3a;background:#0d1420}
+
+  /* SECTIONS */
+  .sec{border-bottom:1px solid #1e2a3a;padding:14px}
+  .sec-title{font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:10px}
+
+  /* CONTROL */
+  .port-row{display:flex;gap:6px;margin-bottom:10px}
+  .port-input{flex:1;padding:7px 10px;background:#0a0d14;border:1px solid #1e2a3a;border-radius:5px;color:#e2e8f0;font-size:12px;font-family:'Inter',sans-serif;outline:none;transition:border-color 0.2s}
+  .port-input:focus{border-color:#3b82f6}
+  .port-input:disabled{opacity:0.5}
+  .btn{padding:8px 14px;border:none;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;width:100%;transition:all 0.2s;font-family:'Inter',sans-serif}
+  .btn-green{background:linear-gradient(135deg,#059669,#10b981);color:#fff}
+  .btn-green:hover{background:linear-gradient(135deg,#047857,#059669);transform:translateY(-1px)}
+  .btn-red{background:linear-gradient(135deg,#dc2626,#ef4444);color:#fff}
+  .btn-red:hover{background:linear-gradient(135deg,#b91c1c,#dc2626);transform:translateY(-1px)}
+
+  /* INFO ROWS */
+  .info-row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #1a2235;font-size:11px}
+  .info-row:last-child{border-bottom:none}
+  .ik{color:#64748b}
+  .iv{color:#e2e8f0;font-weight:500;text-align:right}
+  .iv.green{color:#34d399}
+  .iv.red{color:#f87171}
+  .iv.yellow{color:#fbbf24}
+
+  /* CLIENT CARDS */
+  .client-card{background:#0a0d14;border:1px solid #1e2a3a;border-radius:6px;padding:10px;margin-bottom:8px;animation:fadeIn 0.3s}
+  .client-name{font-size:12px;font-weight:600;color:#60a5fa;margin-bottom:6px}
+  .client-row{display:flex;justify-content:space-between;font-size:10px;color:#64748b;margin-bottom:2px}
+  .client-row span:last-child{color:#cbd5e1}
+  .empty-msg{text-align:center;padding:28px 12px;color:#374151;font-size:12px;line-height:1.6}
+
+  /* TOPOLOGY */
+  .topo{display:flex;align-items:center;justify-content:center;gap:6px;padding:12px 8px;flex-wrap:wrap}
+  .topo-node{background:#1a2235;border:1px solid #2d3f55;border-radius:5px;padding:7px 10px;font-size:10px;text-align:center;min-width:70px;transition:all 0.3s}
+  .topo-node.server-node{border-color:#3b82f6;background:#0a1628}
+  .topo-node.active-node{border-color:#10b981;background:#0a2a1a}
+  .topo-label{font-weight:600;font-size:11px;margin-bottom:1px}
+  .topo-sub{color:#64748b;font-size:9px}
+  .topo-arrow{color:#2d3f55;font-size:14px}
+
+  /* TABS */
+  .tabs{display:flex;border-bottom:1px solid #1e2a3a;background:#0d1420;flex-shrink:0}
+  .tab{padding:10px 14px;font-size:11px;font-weight:500;cursor:pointer;border-bottom:2px solid transparent;color:#64748b;transition:all 0.2s;white-space:nowrap}
+  .tab.active{color:#60a5fa;border-bottom-color:#3b82f6}
+  .tab:hover:not(.active){color:#94a3b8}
+  .tab-content{display:none;flex:1;flex-direction:column;overflow:hidden}
+  .tab-content.active{display:flex}
+
+  /* TRAFFIC */
+  .traffic-feed{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:10px}
+  .traffic-item{background:#0d1420;border:1px solid #1e2a3a;border-radius:5px;padding:9px;animation:fadeIn 0.3s}
+  .traffic-item.text-msg{border-left:3px solid #3b82f6}
+  .traffic-item.file-msg{border-left:3px solid #10b981}
+  .t-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+  .t-sender{font-size:12px;font-weight:600;color:#e2e8f0}
+  .t-time{font-size:10px;color:#64748b}
+  .t-content{font-size:12px;color:#94a3b8;white-space:pre-wrap;word-break:break-all;max-height:56px;overflow:hidden;line-height:1.4}
+  .t-badges{display:flex;gap:4px;margin-top:5px;flex-wrap:wrap}
+  .badge{padding:1px 6px;border-radius:3px;font-size:9px;font-weight:700}
+  .badge-enc{background:rgba(16,185,129,0.1);color:#34d399;border:1px solid rgba(16,185,129,0.3)}
+  .badge-plain{background:rgba(251,191,36,0.1);color:#fbbf24;border:1px solid rgba(251,191,36,0.3)}
+  .badge-type{background:rgba(59,130,246,0.1);color:#60a5fa;border:1px solid rgba(59,130,246,0.3)}
+  .badge-size{background:rgba(100,116,139,0.1);color:#94a3b8;border:1px solid rgba(100,116,139,0.3)}
+  .traffic-empty{text-align:center;padding:40px 16px;color:#374151;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+  .traffic-empty-icon{font-size:32px}
+
+  /* LOGS */
+  .log-feed{flex:1;overflow-y:auto;padding:8px;font-family:'Consolas','Courier New',monospace;font-size:10px}
+  .log-line{padding:3px 6px;border-radius:3px;margin-bottom:2px;display:flex;gap:6px;line-height:1.4}
+  .log-time{color:#374151;flex-shrink:0;width:75px}
+  .log-level{flex-shrink:0;width:68px;font-weight:700}
+  .log-msg{color:#64748b;flex:1;word-break:break-all}
+  .level-SYSTEM .log-level{color:#64748b}
+  .level-CONNECT .log-level{color:#34d399}
+  .level-DISCONNECT .log-level{color:#f87171}
+  .level-HANDSHAKE .log-level{color:#60a5fa}
+  .level-METRIC .log-level{color:#fbbf24}
+  .level-MESSAGE .log-level{color:#93c5fd}
+  .level-FILE .log-level{color:#34d399}
+  .level-FORWARD .log-level{color:#64748b}
+  .level-ERROR .log-level{color:#f87171}
+  .level-WARNING .log-level{color:#fbbf24}
+  .level-INFO .log-level{color:#60a5fa}
+
+  /* FILES */
+  .file-item{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #1a2235;font-size:11px}
+  .file-item:last-child{border-bottom:none}
+  .file-link{color:#60a5fa;cursor:pointer;text-decoration:none}
+  .file-link:hover{text-decoration:underline}
+  .file-meta{color:#64748b}
+
+  /* METRICS */
+  .metric-row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #1a2235;font-size:11px}
+  .metric-row:last-child{border-bottom:none}
+  .mk{color:#64748b}
+  .mv{color:#e2e8f0;font-weight:500}
+  .metric-table{width:100%;border-collapse:collapse;font-size:11px}
+  .metric-table th{text-align:left;padding:5px 7px;border-bottom:1px solid #1e2a3a;color:#64748b;font-weight:600;font-size:10px}
+  .metric-table td{padding:5px 7px;border-bottom:1px solid #1a2235;color:#cbd5e1}
+  .metric-table tr:last-child td{border-bottom:none}
+
+  /* SCROLLBAR */
+  ::-webkit-scrollbar{width:3px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#1e2a3a;border-radius:3px}
+
+  /* TOOLBAR */
+  .toolbar{display:flex;justify-content:flex-end;padding:7px 10px;border-bottom:1px solid #1e2a3a;flex-shrink:0}
+  .btn-sm{padding:3px 10px;border:1px solid #1e2a3a;background:#0d1420;color:#94a3b8;border-radius:4px;font-size:10px;cursor:pointer;font-family:'Inter',sans-serif}
+  .btn-sm:hover{border-color:#3b82f6;color:#60a5fa}
+  .cnt-badge{background:#1e2a3a;border-radius:12px;padding:2px 7px;font-size:10px;color:#64748b}
+
+  @keyframes fadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+</style>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<div class="topbar">
+  <div class="topbar-logo">SUNUCU KONTROL MERKEZİ</div>
+  <div class="topbar-right">
+    <span id="tcp-status-pill" class="status-pill closed">
+      <span class="dot"></span>
+      <span id="tcp-status-text">TCP Kapalı</span>
+    </span>
+    <span class="hdr-count">İstemciler: <strong id="hdr-count">0</strong>/2</span>
+    <button id="hdr-toggle-btn" class="btn btn-green" style="width:auto;padding:5px 14px;font-size:11px" onclick="toggleServer()">Sunucuyu Başlat</button>
+  </div>
+</div>
+
+<div class="layout">
+
+  <!-- LEFT COLUMN -->
+  <div class="col left">
+
+    <!-- SERVER CONTROL -->
+    <div class="sec">
+      <div class="sec-title">TCP Sunucu Kontrolü</div>
+      <div class="port-row">
+        <input id="tcp-port-input" class="port-input" type="number" value="12345" placeholder="Port">
+      </div>
+      <button id="toggle-btn" class="btn btn-green" onclick="toggleServer()">Sunucuyu Başlat</button>
+    </div>
+
+    <!-- SERVER INFO -->
+    <div class="sec">
+      <div class="sec-title">Sunucu Bilgileri</div>
+      <div class="info-row"><span class="ik">Port</span><span class="iv" id="info-port">12345</span></div>
+      <div class="info-row"><span class="ik">Durum</span><span class="iv red" id="info-status">Kapalı</span></div>
+      <div class="info-row"><span class="ik">Mod</span><span class="iv" id="info-mode">-</span></div>
+      <div class="info-row"><span class="ik">Yöntem</span><span class="iv" id="info-crypto">-</span></div>
+    </div>
+
+    <!-- CLIENTS -->
+    <div class="sec" style="flex:1;overflow-y:auto;padding-bottom:0">
+      <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center">
+        <span>Bağlı İstemciler</span>
+        <span class="cnt-badge" id="client-count-badge">0 Aktif</span>
+      </div>
+      <div id="clients-panel">
+        <div class="empty-msg" id="clients-empty">İstemci yok.<br>Sunucu portunda bekleniyor...</div>
+      </div>
+    </div>
+
+    <!-- TOPOLOGY -->
+    <div class="sec" style="padding:10px 14px">
+      <div class="sec-title">Topoloji</div>
+      <div class="topo">
+        <div class="topo-node" id="topo-c1">
+          <div class="topo-label">İstemci 1</div>
+          <div class="topo-sub" id="topo-c1-sub">Bekleniyor</div>
+        </div>
+        <div class="topo-arrow">↔</div>
+        <div class="topo-node server-node">
+          <div class="topo-label" style="color:#60a5fa">SUNUCU</div>
+          <div class="topo-sub" id="topo-port-sub">:12345</div>
+        </div>
+        <div class="topo-arrow">↔</div>
+        <div class="topo-node" id="topo-c2">
+          <div class="topo-label">İstemci 2</div>
+          <div class="topo-sub" id="topo-c2-sub">Bekleniyor</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- CENTER COLUMN -->
+  <div class="col" style="background:#0a0d14">
+    <div class="tabs">
+      <div class="tab active" id="tab-btn-traffic" onclick="switchTab('traffic',this)">Paket İzleme</div>
+      <div class="tab" id="tab-btn-logs" onclick="switchTab('logs',this)">Sunucu Logları</div>
+      <div class="tab" id="tab-btn-files" onclick="switchTab('files',this)">Depo</div>
+    </div>
+
+    <!-- TRAFFIC TAB -->
+    <div class="tab-content active" id="tab-traffic">
+      <div class="toolbar">
+        <button class="btn-sm" onclick="clearTraffic()">Temizle</button>
+      </div>
+      <div class="traffic-feed" id="traffic-feed">
+        <div class="traffic-empty" id="traffic-empty">
+          <div class="traffic-empty-icon">📡</div>
+          <div>Paket yönlendirme dinleniyor...</div>
+          <div style="font-size:11px;color:#1f2a3a">İstemcilerden gelen mesajlar burada görünecek</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- LOGS TAB -->
+    <div class="tab-content" id="tab-logs">
+      <div class="toolbar">
+        <button class="btn-sm" onclick="clearLogs()">Temizle</button>
+      </div>
+      <div class="log-feed" id="log-feed"></div>
+    </div>
+
+    <!-- FILES TAB -->
+    <div class="tab-content" id="tab-files">
+      <div class="sec" style="border-bottom:none;flex:1;overflow-y:auto" id="files-panel">
+        <div class="empty-msg">Henüz dosya iletilmedi.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT COLUMN -->
+  <div class="col right">
+    <!-- Last Metric -->
+    <div class="sec">
+      <div class="sec-title" style="display:flex;justify-content:space-between">
+        <span>Son El Sıkışma</span>
+      </div>
+      <div class="metric-row"><span class="mk">Yöntem</span><span class="mv" id="m-method">-</span></div>
+      <div class="metric-row"><span class="mk">İstemci</span><span class="mv" id="m-client">-</span></div>
+      <div class="metric-row"><span class="mk">Anahtar Üretim</span><span class="mv" id="m-gen">-</span></div>
+      <div class="metric-row"><span class="mk">İşlem Süresi</span><span class="mv" id="m-proc">-</span></div>
+      <div class="metric-row"><span class="mk">Toplam</span><span class="mv" id="m-total">-</span></div>
+      <div class="metric-row"><span class="mk">Gönderilen</span><span class="mv" id="m-sent">-</span></div>
+      <div class="metric-row"><span class="mk">Alınan</span><span class="mv" id="m-recv">-</span></div>
+      <div class="metric-row"><span class="mk">Toplam Paket</span><span class="mv" id="m-pkt">-</span></div>
+    </div>
+
+    <!-- Metrics History -->
+    <div class="sec" style="flex:1;overflow-y:auto;padding-bottom:0">
+      <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center">
+        <span>Ölçüm Geçmişi</span>
+        <button class="btn-sm" onclick="exportMetrics()">CSV</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="metric-table">
+          <thead>
+            <tr>
+              <th>Yöntem</th>
+              <th>Üretim</th>
+              <th>Toplam</th>
+              <th>Paket</th>
+            </tr>
+          </thead>
+          <tbody id="metrics-tbody">
+            <tr><td colspan="4" style="text-align:center;color:#374151;padding:14px">Henüz ölçüm yok</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const socket = io();
+let tcpActive = false;
+let metricsData = [];
+let tabTrafficCount = 0;
+
+function switchTab(name, el) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  el.classList.add('active');
+}
+
+function toggleServer() {
+  const port = parseInt(document.getElementById('tcp-port-input').value) || 12345;
+  socket.emit('toggle_server', {port: port});
+}
+
+function clearTraffic() {
+  document.getElementById('traffic-feed').innerHTML = '<div class="traffic-empty"><div class="traffic-empty-icon">📡</div><div>Temizlendi</div></div>';
+  tabTrafficCount = 0;
+}
+
+function clearLogs() {
+  document.getElementById('log-feed').innerHTML = '';
+}
+
+function exportMetrics() {
+  if (!metricsData.length) { alert('Henüz ölçüm yok.'); return; }
+  const rows = ['Yöntem,İstemci,Üretim(ms),İşlem(ms),Toplam(ms),Gönderilen(B),Alınan(B),Toplam Paket(B),Zaman'];
+  metricsData.forEach(m => {
+    rows.push([m.method,m.client,m.gen_time_ms,m.process_time_ms,m.total_handshake_ms,m.sent_bytes,m.received_bytes,m.total_packet_bytes,m.time].join(','));
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.join('\n')], {type:'text/csv'}));
+  a.download = 'sunucu_metrikler.csv';
+  a.click();
+}
+
+// ========== SOCKET EVENTS ==========
+socket.on('connect', () => { console.log('[+] Panele bağlandı'); });
+
+socket.on('server_control_status', (data) => { console.log('toggle:', data); });
+
+socket.on('state_update', (state) => {
+  tcpActive = state.tcp_active;
+  updateServerStatus(state);
+  updateClients(state.clients || []);
+  updateFiles(state.files || []);
+  if (state.metrics && state.metrics.length > 0) {
+    const last = state.metrics[state.metrics.length - 1];
+    updateMetricDisplay(last);
+    metricsData = state.metrics;
+    renderMetricsTable();
+  }
+});
+
+socket.on('new_metric', (m) => {
+  updateMetricDisplay(m);
+  metricsData.push(m);
+  renderMetricsTable();
+});
+
+socket.on('server_log', (entry) => { addLogLine(entry); });
+
+socket.on('traffic_item', (item) => { addTrafficItem(item); });
+
+// ========== UPDATE FUNCTIONS ==========
+function updateServerStatus(state) {
+  const on = state.tcp_active;
+  const port = state.tcp_port;
+
+  // Top bar
+  const pill = document.getElementById('tcp-status-pill');
+  pill.className = 'status-pill ' + (on ? 'open' : 'closed');
+  document.getElementById('tcp-status-text').textContent = on ? 'TCP :' + port + ' Açık' : 'TCP Kapalı';
+  document.getElementById('hdr-count').textContent = state.clients_count || 0;
+
+  const hdrBtn = document.getElementById('hdr-toggle-btn');
+  hdrBtn.textContent = on ? 'Durdur' : 'Başlat';
+  hdrBtn.className = 'btn ' + (on ? 'btn-red' : 'btn-green');
+  hdrBtn.style.cssText = 'width:auto;padding:5px 14px;font-size:11px';
+
+  // Left panel button
+  const btn = document.getElementById('toggle-btn');
+  btn.textContent = on ? 'Sunucuyu Durdur' : 'Sunucuyu Başlat';
+  btn.className = 'btn ' + (on ? 'btn-red' : 'btn-green');
+
+  // Port input
+  document.getElementById('tcp-port-input').disabled = on;
+
+  // Info rows
+  document.getElementById('info-port').textContent = port;
+  const statusEl = document.getElementById('info-status');
+  statusEl.textContent = on ? 'Çalışıyor' : 'Durduruldu';
+  statusEl.className = 'iv ' + (on ? 'green' : 'red');
+  document.getElementById('info-mode').textContent = state.active_mode || '-';
+  document.getElementById('info-crypto').textContent = state.active_crypto || '-';
+
+  // Topo port
+  document.getElementById('topo-port-sub').textContent = ':' + port;
+}
+
+function updateClients(clients) {
+  const badge = document.getElementById('client-count-badge');
+  badge.textContent = clients.length + ' Aktif';
+
+  // Topology
+  if (clients[0]) {
+    document.getElementById('topo-c1').className = 'topo-node active-node';
+    document.getElementById('topo-c1-sub').textContent = clients[0].name;
+  } else {
+    document.getElementById('topo-c1').className = 'topo-node';
+    document.getElementById('topo-c1-sub').textContent = 'Bekleniyor';
+  }
+  if (clients[1]) {
+    document.getElementById('topo-c2').className = 'topo-node active-node';
+    document.getElementById('topo-c2-sub').textContent = clients[1].name;
+  } else {
+    document.getElementById('topo-c2').className = 'topo-node';
+    document.getElementById('topo-c2-sub').textContent = 'Bekleniyor';
+  }
+
+  const panel = document.getElementById('clients-panel');
+  if (!clients.length) {
+    panel.innerHTML = '<div class="empty-msg" id="clients-empty">İstemci yok.<br>Sunucu portunda bekleniyor...</div>';
+    return;
+  }
+  panel.innerHTML = clients.map(c => `
+    <div class="client-card">
+      <div class="client-name">${escHtml(c.name)}</div>
+      <div class="client-row"><span>Adres</span><span>${escHtml(c.addr)}</span></div>
+      <div class="client-row"><span>Mod</span><span>${escHtml(c.mode)}</span></div>
+      <div class="client-row"><span>Yöntem</span><span>${escHtml(c.crypto)}</span></div>
+      <div class="client-row"><span>AES Anahtarı</span><span style="font-family:monospace;font-size:9px">${escHtml(c.key_preview)}</span></div>
+      <div class="client-row"><span>Bağlandı</span><span>${escHtml(c.connected_at)}</span></div>
+      <div class="client-row"><span>Alınan Pkt</span><span>${c.packets_in}</span></div>
+      <div class="client-row"><span>Gönderilen Pkt</span><span>${c.packets_out}</span></div>
+    </div>
+  `).join('');
+}
+
+function updateFiles(files) {
+  const panel = document.getElementById('files-panel');
+  if (!files.length) {
+    panel.innerHTML = '<div class="empty-msg">Henüz dosya iletilmedi.</div>';
+    return;
+  }
+  panel.innerHTML = files.map(f => `
+    <div class="file-item">
+      <a class="file-link" href="/api/files/${encodeURIComponent(f.name)}" target="_blank">${escHtml(f.name)}</a>
+      <span class="file-meta">${formatBytes(f.size)} &bull; ${f.mtime}</span>
+    </div>
+  `).join('');
+}
+
+function updateMetricDisplay(m) {
+  document.getElementById('m-method').textContent = m.method || '-';
+  document.getElementById('m-client').textContent = m.client || '-';
+  document.getElementById('m-gen').textContent = m.gen_time_ms != null ? m.gen_time_ms + ' ms' : '-';
+  document.getElementById('m-proc').textContent = m.process_time_ms != null ? m.process_time_ms + ' ms' : '-';
+  document.getElementById('m-total').textContent = m.total_handshake_ms != null ? m.total_handshake_ms + ' ms' : '-';
+  document.getElementById('m-sent').textContent = m.sent_bytes != null ? formatBytes(m.sent_bytes) : '-';
+  document.getElementById('m-recv').textContent = m.received_bytes != null ? formatBytes(m.received_bytes) : '-';
+  document.getElementById('m-pkt').textContent = m.total_packet_bytes != null ? formatBytes(m.total_packet_bytes) : '-';
+}
+
+function renderMetricsTable() {
+  const tbody = document.getElementById('metrics-tbody');
+  if (!metricsData.length) {
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#374151;padding:14px">Henüz ölçüm yok</td></tr>';
+    return;
+  }
+  tbody.innerHTML = [...metricsData].reverse().slice(0, 20).map(m => `
+    <tr>
+      <td style="font-size:10px">${escHtml(m.method)}</td>
+      <td>${m.gen_time_ms} ms</td>
+      <td>${m.total_handshake_ms} ms</td>
+      <td>${formatBytes(m.total_packet_bytes)}</td>
+    </tr>
+  `).join('');
+}
+
+function addTrafficItem(item) {
+  const feed = document.getElementById('traffic-feed');
+  const empty = document.getElementById('traffic-empty');
+  if (empty) empty.remove();
+
+  tabTrafficCount++;
+  const encBadge = item.was_encrypted
+    ? '<span class="badge badge-enc">ŞİFRELİ</span>'
+    : '<span class="badge badge-plain">AÇIK METİN</span>';
+  const typeBadge = item.type === 'file'
+    ? '<span class="badge badge-type">PDF</span>'
+    : '<span class="badge badge-type">METİN</span>';
+
+  let contentHtml = '';
+  let sizeBadge = '';
+
+  if (item.type === 'text') {
+    contentHtml = `<div class="t-content">${escHtml(item.content || '')}</div>`;
+    sizeBadge = `<span class="badge badge-size">Ham: ${formatBytes(item.raw_size)} | Yük: ${formatBytes(item.payload_size)}</span>`;
+  } else {
+    const fsize = item.file_size || 0;
+    const fname = item.filename || '';
+    const dlLink = fname
+      ? `<a href="/api/files/${encodeURIComponent(fname)}" target="_blank" download
+           style="display:inline-flex;align-items:center;gap:4px;margin-top:5px;padding:3px 10px;
+                  background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.35);
+                  border-radius:4px;color:#60a5fa;font-size:11px;font-weight:600;
+                  text-decoration:none;transition:background 0.2s"
+           onmouseover="this.style.background='rgba(59,130,246,0.22)'" onmouseout="this.style.background='rgba(59,130,246,0.12)'">⬇ İndir</a>`
+      : '';
+    contentHtml = `
+      <div class="t-content" style="display:flex;align-items:center;gap:8px;max-height:none">
+        <span style="font-size:22px">📄</span>
+        <div>
+          <div style="color:#e2e8f0;font-weight:600;font-size:12px;margin-bottom:1px">${escHtml(fname)}</div>
+          <div style="color:#64748b;font-size:11px">${formatBytes(fsize)}</div>
+          ${dlLink}
+        </div>
+      </div>`;
+    sizeBadge = `<span class="badge badge-size">Ham: ${formatBytes(item.raw_size)} | Dosya: ${formatBytes(fsize)}</span>`;
+  }
+
+  const div = document.createElement('div');
+  div.className = 'traffic-item ' + (item.type === 'file' ? 'file-msg' : 'text-msg');
+  div.innerHTML = `
+    <div class="t-header">
+      <span class="t-sender">${escHtml(item.sender)}</span>
+      <span class="t-time">${item.time}</span>
+    </div>
+    ${contentHtml}
+    <div class="t-badges">${encBadge}${typeBadge}${sizeBadge}</div>
+  `;
+  feed.insertBefore(div, feed.firstChild);
+  if (tabTrafficCount > 60) feed.lastChild && feed.removeChild(feed.lastChild);
+}
+
+function addLogLine(entry) {
+  const feed = document.getElementById('log-feed');
+  const div = document.createElement('div');
+  div.className = 'log-line level-' + entry.level;
+  div.innerHTML = `<span class="log-time">${entry.time}</span><span class="log-level">[${entry.level}]</span><span class="log-msg">${escHtml(entry.message)}</span>`;
+  feed.appendChild(div);
+  feed.scrollTop = feed.scrollHeight;
+  while (feed.children.length > 300) feed.removeChild(feed.firstChild);
+}
+
+function formatBytes(b) {
+  if (b == null) return '-';
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1048576).toFixed(1) + ' MB';
+}
+
+function escHtml(s) {
+  if (!s && s !== 0) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+</script>
+</body>
+</html>

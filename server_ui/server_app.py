@@ -1,0 +1,673 @@
+import os
+import sys
+import time
+import json
+import socket
+import struct
+import threading
+import traceback
+from datetime import datetime
+from flask import Flask, render_template, jsonify, send_from_directory, request
+from flask_socketio import SocketIO, emit
+
+# Proje ana dizinini sys.path'e ekle
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from crypto.diffie_helman_handler import (
+    generate_dh_parameters,
+    generate_dh_private_key,
+    get_dh_public_bytes,
+    load_peer_public_key,
+    derive_shared_key,
+)
+from crypto.ecdh_handler import (
+    generate_ecdh_private_key,
+    get_ecdh_public_bytes,
+    load_peer_ecdh_public_key,
+    derive_ecdh_shared_key,
+)
+from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key
+from crypto.ml_kem_handler import generate_ml_kem_keypair, decapsulate_ml_kem
+from crypto.aes_handler import AESHandler
+
+app = Flask(__name__, template_folder="templates", static_folder="static")
+app.config['SECRET_KEY'] = 'server_secret_key_crypto_2026'
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+
+TCP_HOST = "0.0.0.0"
+TCP_PORT = 12345
+WEB_PORT = 5000
+
+SERVER_STORAGE_DIR = os.path.join(os.path.dirname(__file__), "server_received")
+os.makedirs(SERVER_STORAGE_DIR, exist_ok=True)
+
+# Sunucu Durum Yönetimi
+clients = []
+client_aes_keys = {}
+client_meta = {}
+server_metrics = []
+traffic_logs = []
+lock = threading.RLock()  # RLock: aynı thread kendi kilidini tekrar alabilir (deadlock önleme)
+
+active_mode = None
+active_crypto_choice = None
+server_running = True
+tcp_active = False
+tcp_server_sock = None
+
+METHOD_NAMES = {
+    "1": "RSA-2048",
+    "2": "Diffie-Hellman 2048",
+    "3": "ECC (ECDH)",
+    "4": "Kyber (ML-KEM-768)",
+    "0": "Yok (Güvensiz Mod)"
+}
+
+MODE_NAMES = {
+    "1": "Güvensiz Mod (Şifresiz)",
+    "2": "Güvenli Mod (AES-128)"
+}
+
+def log_event(level, message, details=None):
+    entry = {
+        "time": datetime.now().strftime("%H:%M:%S.%f")[:-3],
+        "level": level,
+        "message": message,
+        "details": details or {}
+    }
+    with lock:
+        traffic_logs.append(entry)
+        if len(traffic_logs) > 500:
+            traffic_logs.pop(0)
+    try:
+        socketio.emit('server_log', entry)
+    except Exception:
+        pass
+
+def broadcast_state():
+    with lock:
+        client_list = []
+        for s, m in client_meta.items():
+            has_key = s in client_aes_keys
+            key_preview = client_aes_keys[s].hex()[:12] + "..." if has_key else "Yok (Açık İletişim)"
+            client_list.append({
+                "name": m.get("name", "Bilinmeyen"),
+                "addr": "{}:{}".format(m.get('addr', ('?', '?'))[0], m.get('addr', ('?', '?'))[1]),
+                "mode": MODE_NAMES.get(m.get("mode"), m.get("mode")),
+                "crypto": METHOD_NAMES.get(m.get("crypto"), m.get("crypto")),
+                "key_preview": key_preview,
+                "connected_at": m.get("connected_at", ""),
+                "packets_in": m.get("packets_in", 0),
+                "packets_out": m.get("packets_out", 0)
+            })
+
+        files = []
+        try:
+            for f in os.listdir(SERVER_STORAGE_DIR):
+                f_path = os.path.join(SERVER_STORAGE_DIR, f)
+                if os.path.isfile(f_path):
+                    files.append({
+                        "name": f,
+                        "size": os.path.getsize(f_path),
+                        "mtime": datetime.fromtimestamp(os.path.getmtime(f_path)).strftime("%H:%M:%S")
+                    })
+        except Exception:
+            pass
+
+        state = {
+            "tcp_port": TCP_PORT,
+            "tcp_active": tcp_active,
+            "clients_count": len(clients),
+            "clients": client_list,
+            "active_mode": MODE_NAMES.get(active_mode, "Beklemede (İstemci Bekleniyor)"),
+            "active_crypto": METHOD_NAMES.get(active_crypto_choice, "-"),
+            "metrics": server_metrics[-20:],
+            "files": sorted(files, key=lambda x: x["mtime"], reverse=True)
+        }
+    try:
+        socketio.emit('state_update', state)
+    except Exception:
+        pass
+
+def send_all(sock, data):
+    total_sent = 0
+    while total_sent < len(data):
+        sent = sock.send(data[total_sent:])
+        if sent == 0:
+            raise RuntimeError("Soket bağlantısı koptu.")
+        total_sent += sent
+
+def recv_exact(sock, num_bytes):
+    data = bytearray()
+    while len(data) < num_bytes:
+        packet = sock.recv(num_bytes - len(data))
+        if not packet:
+            return None
+        data.extend(packet)
+    return bytes(data)
+
+def inspect_and_save_payload(payload_bytes, client_name, raw_incoming_len, was_encrypted):
+    try:
+        header_len = struct.unpack("!I", payload_bytes[:4])[0]
+        header_bytes = payload_bytes[4:4 + header_len]
+        header = json.loads(header_bytes.decode('utf-8'))
+        content = payload_bytes[4 + header_len:]
+
+        msg_type = header.get("type", "unknown")
+        filename = header.get("filename")
+
+        if msg_type == "text":
+            text_str = content.decode('utf-8', errors='replace')
+            log_event("MESSAGE", "Gelen Mesaj ({}): {}".format(client_name, text_str), {
+                "sender": client_name,
+                "type": "Metin Mesaji",
+                "raw_bytes": raw_incoming_len,
+                "decrypted_bytes": len(payload_bytes),
+                "was_encrypted": was_encrypted,
+                "text": text_str
+            })
+            socketio.emit('traffic_item', {
+                "type": "text",
+                "sender": client_name,
+                "content": text_str,
+                "raw_size": raw_incoming_len,
+                "payload_size": len(payload_bytes),
+                "was_encrypted": was_encrypted,
+                "time": datetime.now().strftime("%H:%M:%S")
+            })
+
+        elif msg_type == "file":
+            saved_name = "sunucu_kayit_" + (filename or "isimsiz_dosya.pdf")
+            server_saved_path = os.path.join(SERVER_STORAGE_DIR, saved_name)
+            with open(server_saved_path, "wb") as f:
+                f.write(content)
+
+            log_event("FILE", "Dosya Alindi ({}): {} ({} bayt)".format(client_name, saved_name, len(content)), {
+                "sender": client_name,
+                "type": "PDF Dosyasi",
+                "filename": saved_name,
+                "raw_bytes": raw_incoming_len,
+                "file_size": len(content),
+                "was_encrypted": was_encrypted
+            })
+            socketio.emit('traffic_item', {
+                "type": "file",
+                "sender": client_name,
+                "filename": saved_name,
+                "raw_size": raw_incoming_len,
+                "file_size": len(content),
+                "was_encrypted": was_encrypted,
+                "time": datetime.now().strftime("%H:%M:%S")
+            })
+            broadcast_state()
+
+    except Exception as parse_err:
+        log_event("ERROR", "Paket cozumleme hatasi: {}".format(parse_err))
+
+def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
+    with lock:
+        sender_key = client_aes_keys.get(sender_sock)
+        raw_len = len(payload)
+
+        if sender_key:
+            try:
+                sender_aes = AESHandler(sender_key)
+                decrypted_payload = sender_aes.decrypt(payload)
+                was_encrypted = True
+            except Exception as e:
+                log_event("ERROR", "Sifre cozme hatasi ({}): {}".format(client_name, e))
+                return
+        else:
+            decrypted_payload = payload
+            was_encrypted = False
+
+        if sender_sock in client_meta:
+            client_meta[sender_sock]["packets_in"] = client_meta[sender_sock].get("packets_in", 0) + 1
+
+        inspect_and_save_payload(decrypted_payload, client_name, raw_len, was_encrypted)
+
+        for client in clients:
+            if client != sender_sock:
+                target_name = client_meta.get(client, {}).get("name", "Diger Istemci")
+                try:
+                    target_key = client_aes_keys.get(client)
+                    if sender_key and target_key:
+                        target_aes = AESHandler(target_key)
+                        encrypted_payload = target_aes.encrypt(decrypted_payload)
+                        size_header = struct.pack("!I", len(encrypted_payload))
+                        send_all(client, size_header + encrypted_payload)
+                        fwd_size = len(size_header + encrypted_payload)
+                    else:
+                        size_header = struct.pack("!I", len(decrypted_payload))
+                        send_all(client, size_header + decrypted_payload)
+                        fwd_size = len(size_header + decrypted_payload)
+
+                    if client in client_meta:
+                        client_meta[client]["packets_out"] = client_meta[client].get("packets_out", 0) + 1
+
+                    log_event("FORWARD", "Paket {} tarafina iletildi ({} bayt)".format(target_name, fwd_size), {
+                        "from": client_name,
+                        "to": target_name,
+                        "re_encrypted": bool(target_key),
+                        "size": fwd_size
+                    })
+                except Exception as e:
+                    log_event("ERROR", "Yonlendirme hatasi ({}): {}".format(target_name, e))
+
+        broadcast_state()
+
+def handle_client(client_sock, addr):
+    global active_mode, active_crypto_choice
+    log_event("CONNECT", "Yeni TCP baglantisi: {}:{}".format(addr[0], addr[1]))
+
+    client_name = "Bilinmeyen"
+    try:
+        # İstemci adını oku (recv(1024)) - client.py bunu tek seferde gönderir
+        client_sock.settimeout(5.0)
+        
+        name_data = b""
+        try:
+            name_data = client_sock.recv(1024)
+        except socket.timeout:
+            log_event("WARNING", "Istemci baglanti zaman asimi (isim bekleniyor)")
+            client_sock.close()
+            return
+
+        client_sock.settimeout(10.0)
+
+        if not name_data:
+            client_sock.close()
+            return
+
+        # client.py: sendall(username), sleep(0.05), sendall(mode), sleep(0.05), sendall(crypto)
+        # Veri bazen birleşik gelir. Son 2 byte mode+crypto olabilir.
+        # Güvenli parse: son byte crypto (0-4), önceki byte mode (1-2), geri kalanı username
+        if len(name_data) >= 3:
+            last_byte = name_data[-1:]
+            second_last = name_data[-2:-1]
+            if last_byte in (b'0', b'1', b'2', b'3', b'4') and second_last in (b'1', b'2'):
+                client_name = name_data[:-2].decode('utf-8', errors='replace').strip()
+                mode_choice = second_last.decode('utf-8').strip()
+                crypto_choice = last_byte.decode('utf-8').strip()
+            else:
+                # Ayrı ayrı gelmiş, sadece isim var
+                client_name = name_data.decode('utf-8', errors='replace').strip()
+                mode_data = recv_exact(client_sock, 1)
+                if not mode_data:
+                    client_sock.close()
+                    return
+                mode_choice = mode_data.decode('utf-8').strip()
+                crypto_data = recv_exact(client_sock, 1)
+                if not crypto_data:
+                    client_sock.close()
+                    return
+                crypto_choice = crypto_data.decode('utf-8').strip()
+        elif len(name_data) == 2:
+            # mode + crypto sadece gelmiş (username olmadan - olmaması gerekir ama güvenli olalım)
+            mode_choice = name_data[0:1].decode('utf-8').strip()
+            crypto_choice = name_data[1:2].decode('utf-8').strip()
+        else:
+            client_name = name_data.decode('utf-8', errors='replace').strip()
+            mode_data = recv_exact(client_sock, 1)
+            if not mode_data:
+                client_sock.close()
+                return
+            mode_choice = mode_data.decode('utf-8').strip()
+            crypto_data = recv_exact(client_sock, 1)
+            if not crypto_data:
+                client_sock.close()
+                return
+            crypto_choice = crypto_data.decode('utf-8').strip()
+
+        client_sock.settimeout(None)
+
+        # Mod doğrulama
+        if mode_choice not in ('1', '2'):
+            mode_choice = '2'
+        if crypto_choice not in ('0', '1', '2', '3', '4'):
+            crypto_choice = '1' if mode_choice == '2' else '0'
+
+        with lock:
+            if len(clients) > 0 and active_mode is not None:
+                if mode_choice != active_mode:
+                    error_msg = "Hata: Karsı taraf {} kullanıyor.".format(MODE_NAMES.get(active_mode, active_mode))
+                    client_sock.sendall(b'E')
+                    client_sock.sendall(error_msg.encode('utf-8'))
+                    client_sock.close()
+                    log_event("WARNING", "{} mod uyumsuzlugu nedeniyle reddedildi.".format(client_name))
+                    return
+
+            if len(clients) == 0:
+                active_mode = mode_choice
+                active_crypto_choice = crypto_choice
+
+        client_sock.sendall(b'O')
+
+        # Güvenli Mod El Sikisma
+        metric_record = None
+        if mode_choice == "2":
+            log_event("HANDSHAKE", "{} icin Guvenli El Sikisma basliyor (Yontem: {})".format(
+                client_name, METHOD_NAMES.get(crypto_choice, crypto_choice)))
+            start_time = time.perf_counter()
+
+            if crypto_choice == '1':
+                # RSA-2048
+                gen_start = time.perf_counter()
+                private_key, public_key = generate_rsa_keys()
+                pem_public_key = get_public_key_pem(public_key)
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
+                client_sock.sendall(pem_public_key)
+
+                size_data = recv_exact(client_sock, 4)
+                aes_key_size = int.from_bytes(size_data, byteorder='big')
+                encrypted_aes_key = recv_exact(client_sock, aes_key_size)
+
+                dec_start = time.perf_counter()
+                aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]
+                dec_time = (time.perf_counter() - dec_start) * 1000
+                total_time = (time.perf_counter() - start_time) * 1000
+
+                with lock:
+                    client_aes_keys[client_sock] = aes_key
+
+                metric_record = {
+                    "method": "RSA-2048",
+                    "client": client_name,
+                    "gen_time_ms": round(gen_time, 2),
+                    "process_time_ms": round(dec_time, 2),
+                    "total_handshake_ms": round(total_time, 2),
+                    "sent_bytes": len(pem_public_key) + 4,
+                    "received_bytes": len(encrypted_aes_key) + 4,
+                    "total_packet_bytes": len(pem_public_key) + len(encrypted_aes_key) + 8,
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+                server_metrics.append(metric_record)
+                log_event("METRIC", "RSA-2048 El Sikismasi Tamamlandi ({:.2f} ms)".format(total_time), metric_record)
+
+            elif crypto_choice == '2':
+                # DH 2048
+                gen_start = time.perf_counter()
+                dh_params = generate_dh_parameters()
+                server_dh_private = generate_dh_private_key(dh_params)
+                server_dh_public_bytes = get_dh_public_bytes(server_dh_private)
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                client_sock.sendall(len(server_dh_public_bytes).to_bytes(4, byteorder='big'))
+                client_sock.sendall(server_dh_public_bytes)
+
+                client_pub_size_data = recv_exact(client_sock, 4)
+                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
+                client_dh_public_pem = recv_exact(client_sock, client_pub_size)
+
+                deriv_start = time.perf_counter()
+                client_dh_public_key = load_peer_public_key(client_dh_public_pem)
+                aes_key = derive_shared_key(server_dh_private, client_dh_public_key)[:16]
+                deriv_time = (time.perf_counter() - deriv_start) * 1000
+                total_time = (time.perf_counter() - start_time) * 1000
+
+                with lock:
+                    client_aes_keys[client_sock] = aes_key
+
+                metric_record = {
+                    "method": "Diffie-Hellman 2048",
+                    "client": client_name,
+                    "gen_time_ms": round(gen_time, 2),
+                    "process_time_ms": round(deriv_time, 2),
+                    "total_handshake_ms": round(total_time, 2),
+                    "sent_bytes": len(server_dh_public_bytes) + 4,
+                    "received_bytes": client_pub_size + 4,
+                    "total_packet_bytes": len(server_dh_public_bytes) + client_pub_size + 8,
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+                server_metrics.append(metric_record)
+                log_event("METRIC", "Diffie-Hellman El Sikismasi Tamamlandi ({:.2f} ms)".format(total_time), metric_record)
+
+            elif crypto_choice == '3':
+                # ECC ECDH
+                gen_start = time.perf_counter()
+                server_ecdh_private = generate_ecdh_private_key()
+                server_ecdh_public_bytes = get_ecdh_public_bytes(server_ecdh_private)
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                client_sock.sendall(len(server_ecdh_public_bytes).to_bytes(4, byteorder='big'))
+                client_sock.sendall(server_ecdh_public_bytes)
+
+                client_pub_size_data = recv_exact(client_sock, 4)
+                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
+                client_ecdh_public_pem = recv_exact(client_sock, client_pub_size)
+
+                deriv_start = time.perf_counter()
+                client_ecdh_public_key = load_peer_ecdh_public_key(client_ecdh_public_pem)
+                aes_key = derive_ecdh_shared_key(server_ecdh_private, client_ecdh_public_key)[:16]
+                deriv_time = (time.perf_counter() - deriv_start) * 1000
+                total_time = (time.perf_counter() - start_time) * 1000
+
+                with lock:
+                    client_aes_keys[client_sock] = aes_key
+
+                metric_record = {
+                    "method": "ECC (ECDH)",
+                    "client": client_name,
+                    "gen_time_ms": round(gen_time, 2),
+                    "process_time_ms": round(deriv_time, 2),
+                    "total_handshake_ms": round(total_time, 2),
+                    "sent_bytes": len(server_ecdh_public_bytes) + 4,
+                    "received_bytes": client_pub_size + 4,
+                    "total_packet_bytes": len(server_ecdh_public_bytes) + client_pub_size + 8,
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+                server_metrics.append(metric_record)
+                log_event("METRIC", "ECC El Sikismasi Tamamlandi ({:.2f} ms)".format(total_time), metric_record)
+
+            elif crypto_choice == '4':
+                # ML-KEM-768 (Kyber)
+                gen_start = time.perf_counter()
+                server_ml_kem_pub, server_ml_kem_priv = generate_ml_kem_keypair()
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                client_sock.sendall(len(server_ml_kem_pub).to_bytes(4, byteorder='big'))
+                client_sock.sendall(server_ml_kem_pub)
+
+                cipher_size_data = recv_exact(client_sock, 4)
+                cipher_size = int.from_bytes(cipher_size_data, byteorder='big')
+                ciphertext = recv_exact(client_sock, cipher_size)
+
+                dec_start = time.perf_counter()
+                aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]
+                dec_time = (time.perf_counter() - dec_start) * 1000
+                total_time = (time.perf_counter() - start_time) * 1000
+
+                with lock:
+                    client_aes_keys[client_sock] = aes_key
+
+                metric_record = {
+                    "method": "Kyber (ML-KEM-768)",
+                    "client": client_name,
+                    "gen_time_ms": round(gen_time, 2),
+                    "process_time_ms": round(dec_time, 2),
+                    "total_handshake_ms": round(total_time, 2),
+                    "sent_bytes": len(server_ml_kem_pub) + 4,
+                    "received_bytes": cipher_size + 4,
+                    "total_packet_bytes": len(server_ml_kem_pub) + cipher_size + 8,
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+                server_metrics.append(metric_record)
+                log_event("METRIC", "ML-KEM El Sikismasi Tamamlandi ({:.2f} ms)".format(total_time), metric_record)
+
+        else:
+            log_event("INFO", "{} Guvensiz Modda baglandi (Duz metin iletim)".format(client_name))
+
+        with lock:
+            clients.append(client_sock)
+            client_meta[client_sock] = {
+                "name": client_name,
+                "addr": addr,
+                "mode": mode_choice,
+                "crypto": crypto_choice,
+                "connected_at": datetime.now().strftime("%H:%M:%S"),
+                "packets_in": 0,
+                "packets_out": 0
+            }
+
+        broadcast_state()
+        if metric_record:
+            socketio.emit('new_metric', metric_record)
+
+        # Mesaj dinleme ve yönlendirme döngüsü
+        while server_running and tcp_active:
+            raw_size = recv_exact(client_sock, 4)
+            if not raw_size:
+                break
+            msg_size = struct.unpack("!I", raw_size)[0]
+            payload = recv_exact(client_sock, msg_size)
+            if not payload:
+                break
+            forward_data(client_sock, payload, client_name)
+
+    except ConnectionResetError:
+        pass
+    except Exception as e:
+        log_event("WARNING", "Istemci baglanti hatasi ({}): {}".format(client_name, e))
+    finally:
+        log_event("DISCONNECT", "Baglanti kapandi: {} ({}:{})".format(client_name, addr[0], addr[1]))
+        with lock:
+            if client_sock in clients:
+                clients.remove(client_sock)
+            if client_sock in client_aes_keys:
+                del client_aes_keys[client_sock]
+            if client_sock in client_meta:
+                del client_meta[client_sock]
+            if len(clients) == 0:
+                active_mode = None
+                active_crypto_choice = None
+        try:
+            client_sock.close()
+        except Exception:
+            pass
+        broadcast_state()
+
+def tcp_server_worker():
+    global tcp_active, tcp_server_sock
+    while tcp_active and server_running:
+        try:
+            tcp_server_sock.settimeout(1.0)
+            try:
+                client_sock, addr = tcp_server_sock.accept()
+                t = threading.Thread(target=handle_client, args=(client_sock, addr), daemon=True)
+                t.start()
+            except socket.timeout:
+                continue
+        except Exception:
+            break
+    tcp_active = False
+
+def start_tcp_server(port=12345):
+    global tcp_active, tcp_server_sock, TCP_PORT
+    if tcp_active:
+        return True, "Sunucu zaten calisiyor."
+    try:
+        TCP_PORT = int(port)
+        tcp_server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        tcp_server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        tcp_server_sock.bind((TCP_HOST, TCP_PORT))
+        tcp_server_sock.listen(5)
+        tcp_active = True
+        log_event("SYSTEM", "TCP Sunucusu {} portunda baslatildi (ACIK).".format(TCP_PORT))
+        print("[*] Sunucu TCP soketi {} portunda aktif...".format(TCP_PORT))
+        threading.Thread(target=tcp_server_worker, daemon=True).start()
+        broadcast_state()
+        return True, "Sunucu {} portunda baslatildi.".format(TCP_PORT)
+    except Exception as e:
+        tcp_active = False
+        log_event("ERROR", "TCP Sunucusu baslatılamadi: {}".format(e))
+        broadcast_state()
+        return False, str(e)
+
+def stop_tcp_server():
+    global tcp_active, tcp_server_sock, active_mode, active_crypto_choice
+    if not tcp_active:
+        return True, "Sunucu zaten kapali."
+    tcp_active = False
+    try:
+        if tcp_server_sock:
+            tcp_server_sock.close()
+    except Exception:
+        pass
+
+    with lock:
+        for c in list(clients):
+            try:
+                c.close()
+            except Exception:
+                pass
+        clients.clear()
+        client_aes_keys.clear()
+        client_meta.clear()
+        active_mode = None
+        active_crypto_choice = None
+
+    log_event("SYSTEM", "TCP Sunucusu kapatildi. Tum istemci baglantilari sonlandirildi.")
+    broadcast_state()
+    return True, "Sunucu basariyla durduruldu."
+
+# ===== Flask Routes =====
+@app.route('/')
+def index():
+    return render_template('server.html')
+
+@app.route('/api/status')
+def api_status():
+    with lock:
+        return jsonify({
+            "tcp_active": tcp_active,
+            "tcp_port": TCP_PORT,
+            "clients_count": len(clients),
+            "active_mode": MODE_NAMES.get(active_mode, "Beklemede"),
+            "active_crypto": METHOD_NAMES.get(active_crypto_choice, "-"),
+            "metrics": server_metrics,
+            "logs": traffic_logs[-100:]
+        })
+
+@app.route('/api/toggle_server', methods=['POST'])
+def api_toggle_server():
+    if tcp_active:
+        success, msg = stop_tcp_server()
+    else:
+        req_data = request.get_json(silent=True) or {}
+        port = req_data.get('port', TCP_PORT)
+        success, msg = start_tcp_server(port)
+    return jsonify({"success": success, "message": msg, "tcp_active": tcp_active})
+
+@app.route('/api/files/<filename>')
+def download_server_file(filename):
+    return send_from_directory(SERVER_STORAGE_DIR, filename, as_attachment=True)
+
+@socketio.on('connect')
+def on_web_connect():
+    broadcast_state()
+
+@socketio.on('toggle_server')
+def handle_toggle_server(data=None):
+    if tcp_active:
+        success, msg = stop_tcp_server()
+    else:
+        port = data.get('port', TCP_PORT) if data else TCP_PORT
+        success, msg = start_tcp_server(port)
+    emit('server_control_status', {"success": success, "message": msg, "tcp_active": tcp_active})
+    broadcast_state()
+
+def run_server_ui():
+    print("=" * 60)
+    print("  [SUNUCU ARAYUZU] Guvenli Haberlesme Yonetim Paneli")
+    print("  Web Yonetim Arayuzu: http://localhost:{}".format(WEB_PORT))
+    print("  TCP Dinleme Portu   : {}".format(TCP_PORT))
+    print("  Manuel Acma/Kapama  : Web arayuzunden kontrol edin")
+    print("=" * 60)
+    socketio.run(app, host='0.0.0.0', port=WEB_PORT, debug=False, allow_unsafe_werkzeug=True)
+
+if __name__ == '__main__':
+    run_server_ui()

@@ -1,0 +1,539 @@
+import os
+import sys
+import time
+import json
+import socket
+import struct
+import threading
+import argparse
+from datetime import datetime
+from flask import Flask, render_template, jsonify, request, send_from_directory
+from flask_socketio import SocketIO, emit
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from crypto.diffie_helman_handler import (
+    generate_dh_private_key,
+    get_dh_public_bytes,
+    load_peer_public_key,
+    derive_shared_key,
+)
+from crypto.ecdh_handler import (
+    generate_ecdh_private_key,
+    get_ecdh_public_bytes,
+    load_peer_ecdh_public_key,
+    derive_ecdh_shared_key,
+)
+from crypto.rsa_handler import encrypt_aes_key_with_server_public
+from crypto.ml_kem_handler import encapsulate_ml_kem
+from crypto.aes_handler import AESHandler
+
+app = Flask(__name__, template_folder="templates", static_folder="static")
+app.config['SECRET_KEY'] = 'client_secret_key_crypto_2026'
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading', max_http_buffer_size=50*1024*1024)
+
+DOWNLOADS_DIR = os.path.join(os.path.dirname(__file__), "downloads")
+os.makedirs(DOWNLOADS_DIR, exist_ok=True)
+
+# Her tarayıcı sekmesi = ayrı oturum
+client_sessions = {}
+session_lock = threading.Lock()
+
+METHOD_NAMES = {
+    "1": "RSA-2048",
+    "2": "Diffie-Hellman 2048",
+    "3": "ECC (ECDH)",
+    "4": "Kyber (ML-KEM-768)",
+    "0": "Yok (Guvensiz Mod)"
+}
+
+# ===== Socket utility =====
+def send_all(sock, data):
+    total = 0
+    while total < len(data):
+        sent = sock.send(data[total:])
+        if sent == 0:
+            raise RuntimeError("Soket baglantisi koptu.")
+        total += sent
+
+def recv_exact(sock, n):
+    data = bytearray()
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            return None
+        data.extend(chunk)
+    return bytes(data)
+
+# ===== Packet builder =====
+def build_and_send_packet(session, packet_type, payload_bytes, filename=None):
+    sock = session.get('sock')
+    aes = session.get('aes_handler')
+    if not sock:
+        raise RuntimeError("Sunucuya bagli degil.")
+
+    header = {"type": packet_type, "filename": filename, "size": len(payload_bytes)}
+    header_bytes = json.dumps(header).encode('utf-8')
+    header_len = struct.pack("!I", len(header_bytes))
+    full_payload = header_len + header_bytes + payload_bytes
+
+    was_encrypted = False
+    if aes is not None:
+        full_payload = aes.encrypt(full_payload)
+        was_encrypted = True
+
+    wire = struct.pack("!I", len(full_payload)) + full_payload
+    send_all(sock, wire)
+
+    return {
+        "direction": "OUT",
+        "type": packet_type,
+        "filename": filename,
+        "total_bytes": len(wire),
+        "payload_bytes": len(full_payload),
+        "was_encrypted": was_encrypted,
+        "hex_preview": wire[:64].hex(),
+        "time": datetime.now().strftime("%H:%M:%S")
+    }
+
+# ===== Listener thread =====
+def tcp_listener(sid, sock):
+    while True:
+        try:
+            with session_lock:
+                session = client_sessions.get(sid)
+                if not session or not session.get('connected'):
+                    break
+                aes = session.get('aes_handler')
+
+            raw_size = recv_exact(sock, 4)
+            if not raw_size:
+                break
+            total_size = struct.unpack("!I", raw_size)[0]
+
+            payload = recv_exact(sock, total_size)
+            if not payload:
+                break
+
+            was_encrypted = False
+            if aes is not None:
+                try:
+                    payload = aes.decrypt(payload)
+                    was_encrypted = True
+                except Exception:
+                    break
+
+            header_len = struct.unpack("!I", payload[:4])[0]
+            header = json.loads(payload[4:4 + header_len].decode('utf-8'))
+            content = payload[4 + header_len:]
+            msg_type = header.get("type")
+
+            if msg_type == "text":
+                text_msg = content.decode('utf-8', errors='replace')
+                sender = "Diger Istemci"
+                msg_body = text_msg
+                if ": " in text_msg:
+                    sender, msg_body = text_msg.split(": ", 1)
+                socketio.emit('new_message', {
+                    "sender": sender,
+                    "text": msg_body,
+                    "is_self": False,
+                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "was_encrypted": was_encrypted
+                }, to=sid)
+
+            elif msg_type == "file":
+                orig_name = header.get("filename", "belge.pdf")
+                saved = "alinan_{}_{}".format(int(time.time()), orig_name)
+                with open(os.path.join(DOWNLOADS_DIR, saved), "wb") as f:
+                    f.write(content)
+                socketio.emit('new_file', {
+                    "sender": "Karsi Taraf",
+                    "filename": orig_name,
+                    "saved_filename": saved,
+                    "size": len(content),
+                    "time": datetime.now().strftime("%H:%M:%S"),
+                    "was_encrypted": was_encrypted
+                }, to=sid)
+
+            # Paket denetcisi
+            socketio.emit('inspector_packet', {
+                "direction": "IN",
+                "type": msg_type,
+                "total_bytes": total_size + 4,
+                "payload_bytes": total_size,
+                "was_encrypted": was_encrypted,
+                "hex_preview": payload[:64].hex(),
+                "time": datetime.now().strftime("%H:%M:%S")
+            }, to=sid)
+
+        except Exception:
+            break
+
+    with session_lock:
+        if sid in client_sessions:
+            client_sessions[sid]['connected'] = False
+            client_sessions[sid]['sock'] = None
+    socketio.emit('connection_status', {"connected": False, "message": "Sunucu ile baglanti kesildi."}, to=sid)
+
+# ===== Flask routes =====
+@app.route('/')
+def index():
+    return render_template('client.html')
+
+@app.route('/downloads/<filename>')
+def download_file(filename):
+    return send_from_directory(DOWNLOADS_DIR, filename, as_attachment=True)
+
+# ===== SocketIO events =====
+@socketio.on('connect')
+def on_connect():
+    sid = request.sid
+    with session_lock:
+        client_sessions[sid] = {
+            "connected": False,
+            "sock": None,
+            "aes_handler": None,
+            "username": "",
+            "mode": "2",
+            "crypto": "1",
+            "metrics": []
+        }
+    emit('session_ready', {"sid": sid})
+
+@socketio.on('disconnect')
+def on_disconnect():
+    sid = request.sid
+    with session_lock:
+        session = client_sessions.pop(sid, None)
+        if session and session.get('sock'):
+            try:
+                session['sock'].close()
+            except Exception:
+                pass
+
+@socketio.on('connect_server')
+def handle_connect_server(data):
+    sid = request.sid
+
+    # IP düzeltme
+    raw_ip = data.get('server_ip', '127.0.0.1').strip()
+    server_ip = raw_ip.replace(' ', '.')
+    while '..' in server_ip:
+        server_ip = server_ip.replace('..', '.')
+    if not server_ip:
+        server_ip = '127.0.0.1'
+
+    server_port = int(data.get('server_port', 12345))
+    username = data.get('username', 'Istemci').strip() or 'Istemci'
+    mode_choice = str(data.get('mode', '2')).strip()
+    if mode_choice not in ('1', '2'):
+        mode_choice = '2'
+    crypto_choice = str(data.get('crypto', '1')).strip() if mode_choice == '2' else '0'
+
+    print("[*] Baglanti girisimi: {}:{} | {} | mod={} | kripto={}".format(
+        server_ip, server_port, username, mode_choice, crypto_choice))
+
+    # TCP baglantisi
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.settimeout(5.0)
+    try:
+        sock.connect((server_ip, server_port))
+    except socket.timeout:
+        emit('connection_status', {"connected": False, "error": "Zaman asimi: {}:{} adresinde sunucu acik degil veya guvenlik duvari engelliyor.".format(server_ip, server_port)})
+        return
+    except Exception as e:
+        emit('connection_status', {"connected": False, "error": "Sunucuya baglanamadi ({}:{}): {}".format(server_ip, server_port, str(e))})
+        return
+
+    sock.settimeout(10.0)
+
+    # Handshake: username + mode + crypto (orijinal client.py protokolü ile birebir)
+    try:
+        sock.sendall(username.encode('utf-8'))
+        time.sleep(0.05)
+        sock.sendall(mode_choice.encode('utf-8'))
+        time.sleep(0.05)
+        sock.sendall(crypto_choice.encode('utf-8'))
+
+        status = sock.recv(1)
+        if not status:
+            sock.close()
+            emit('connection_status', {"connected": False, "error": "Sunucu cevap vermedi."})
+            return
+        if status == b'E':
+            err = sock.recv(1024).decode('utf-8', errors='replace')
+            sock.close()
+            emit('connection_status', {"connected": False, "error": err})
+            return
+        if status != b'O':
+            sock.close()
+            emit('connection_status', {"connected": False, "error": "Beklenmedik sunucu yaniti."})
+            return
+    except Exception as e:
+        sock.close()
+        emit('connection_status', {"connected": False, "error": "Protokol baslangiç hatasi: {}".format(str(e))})
+        return
+
+    sock.settimeout(30.0)
+
+    # Güvenli Mod El Sikisma
+    aes_handler = None
+    metric_record = None
+
+    try:
+        if mode_choice == "2":
+            start_time = time.perf_counter()
+
+            if crypto_choice == '1':
+                # RSA-2048: Sunucu pub key gönderir, biz AES üretip şifreleyerek göndeririz
+                pub_key_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
+                pem_public_key = recv_exact(sock, pub_key_size)
+
+                gen_start = time.perf_counter()
+                aes_key = os.urandom(16)
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                enc_start = time.perf_counter()
+                encrypted_aes_key = encrypt_aes_key_with_server_public(pem_public_key, aes_key)
+                enc_time = (time.perf_counter() - enc_start) * 1000
+
+                sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
+                sock.sendall(encrypted_aes_key)
+
+                aes_handler = AESHandler(aes_key)
+                total_time = (time.perf_counter() - start_time) * 1000
+                packet_size = len(encrypted_aes_key) + 4
+
+                metric_record = {
+                    "method": "RSA-2048",
+                    "gen_time_ms": round(gen_time, 4),
+                    "enc_proc_ms": round(enc_time, 2),
+                    "handshake_time_ms": round(total_time, 2),
+                    "packet_size_bytes": packet_size,
+                    "key_preview": aes_key.hex()[:12] + "...",
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+
+            elif crypto_choice == '2':
+                # DH 2048
+                server_pub_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
+                server_dh_public_pem = recv_exact(sock, server_pub_size)
+                server_dh_public_key = load_peer_public_key(server_dh_public_pem)
+
+                gen_start = time.perf_counter()
+                client_dh_private = generate_dh_private_key(server_dh_public_key.parameters())
+                client_dh_public_bytes = get_dh_public_bytes(client_dh_private)
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                sock.sendall(len(client_dh_public_bytes).to_bytes(4, byteorder='big'))
+                sock.sendall(client_dh_public_bytes)
+
+                deriv_start = time.perf_counter()
+                aes_key = derive_shared_key(client_dh_private, server_dh_public_key)[:16]
+                deriv_time = (time.perf_counter() - deriv_start) * 1000
+                total_time = (time.perf_counter() - start_time) * 1000
+                packet_size = len(client_dh_public_bytes) + 4
+
+                aes_handler = AESHandler(aes_key)
+                metric_record = {
+                    "method": "Diffie-Hellman 2048",
+                    "gen_time_ms": round(gen_time, 2),
+                    "enc_proc_ms": round(deriv_time, 2),
+                    "handshake_time_ms": round(total_time, 2),
+                    "packet_size_bytes": packet_size,
+                    "key_preview": aes_key.hex()[:12] + "...",
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+
+            elif crypto_choice == '3':
+                # ECC ECDH
+                server_pub_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
+                server_ecdh_public_pem = recv_exact(sock, server_pub_size)
+                server_ecdh_public_key = load_peer_ecdh_public_key(server_ecdh_public_pem)
+
+                gen_start = time.perf_counter()
+                client_ecdh_private = generate_ecdh_private_key()
+                client_ecdh_public_bytes = get_ecdh_public_bytes(client_ecdh_private)
+                gen_time = (time.perf_counter() - gen_start) * 1000
+
+                sock.sendall(len(client_ecdh_public_bytes).to_bytes(4, byteorder='big'))
+                sock.sendall(client_ecdh_public_bytes)
+
+                deriv_start = time.perf_counter()
+                aes_key = derive_ecdh_shared_key(client_ecdh_private, server_ecdh_public_key)[:16]
+                deriv_time = (time.perf_counter() - deriv_start) * 1000
+                total_time = (time.perf_counter() - start_time) * 1000
+                packet_size = len(client_ecdh_public_bytes) + 4
+
+                aes_handler = AESHandler(aes_key)
+                metric_record = {
+                    "method": "ECC (ECDH)",
+                    "gen_time_ms": round(gen_time, 2),
+                    "enc_proc_ms": round(deriv_time, 2),
+                    "handshake_time_ms": round(total_time, 2),
+                    "packet_size_bytes": packet_size,
+                    "key_preview": aes_key.hex()[:12] + "...",
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+
+            elif crypto_choice == '4':
+                # ML-KEM-768 (Kyber)
+                server_pub_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
+                server_ml_kem_pub = recv_exact(sock, server_pub_size)
+
+                encap_start = time.perf_counter()
+                ciphertext, shared_key = encapsulate_ml_kem(server_ml_kem_pub)
+                encap_time = (time.perf_counter() - encap_start) * 1000
+
+                sock.sendall(len(ciphertext).to_bytes(4, byteorder='big'))
+                sock.sendall(ciphertext)
+
+                aes_key = shared_key[:16]
+                aes_handler = AESHandler(aes_key)
+                total_time = (time.perf_counter() - start_time) * 1000
+                packet_size = len(ciphertext) + 4
+
+                metric_record = {
+                    "method": "Kyber (ML-KEM-768)",
+                    "gen_time_ms": round(encap_time, 2),
+                    "enc_proc_ms": round(encap_time, 2),
+                    "handshake_time_ms": round(total_time, 2),
+                    "packet_size_bytes": packet_size,
+                    "key_preview": aes_key.hex()[:12] + "...",
+                    "time": datetime.now().strftime("%H:%M:%S")
+                }
+
+    except Exception as e:
+        sock.close()
+        emit('connection_status', {"connected": False, "error": "El sikisma hatasi: {}".format(str(e))})
+        return
+
+    sock.settimeout(None)
+
+    with session_lock:
+        client_sessions[sid].update({
+            "connected": True,
+            "sock": sock,
+            "aes_handler": aes_handler,
+            "username": username,
+            "mode": mode_choice,
+            "crypto": crypto_choice
+        })
+        if metric_record:
+            client_sessions[sid]['metrics'].append(metric_record)
+
+    t = threading.Thread(target=tcp_listener, args=(sid, sock), daemon=True)
+    t.start()
+
+    emit('connection_status', {
+        "connected": True,
+        "username": username,
+        "mode_text": "Guvenli Mod (AES-128)" if mode_choice == "2" else "Guvensiz Mod (Sifresiz)",
+        "crypto_text": METHOD_NAMES.get(crypto_choice, "-"),
+        "metric": metric_record
+    })
+
+@socketio.on('send_text')
+def handle_send_text(data):
+    sid = request.sid
+    text = data.get('text', '').strip()
+    if not text:
+        return
+
+    with session_lock:
+        session = client_sessions.get(sid)
+        if not session or not session.get('connected'):
+            emit('error_message', {"error": "Baglanti aktif degil."})
+            return
+        username = session.get('username', 'Istemci')
+
+    try:
+        formatted = "{}: {}".format(username, text)
+        inspector = build_and_send_packet(session, "text", formatted.encode('utf-8'))
+        emit('new_message', {
+            "sender": username,
+            "text": text,
+            "is_self": True,
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "was_encrypted": bool(session.get('aes_handler'))
+        })
+        emit('inspector_packet', inspector)
+    except Exception as e:
+        emit('error_message', {"error": "Mesaj gonderilemedi: {}".format(str(e))})
+
+@socketio.on('send_file')
+def handle_send_file(data):
+    sid = request.sid
+    filename = data.get('filename', 'belge.pdf')
+    file_bytes = data.get('file_bytes')
+
+    with session_lock:
+        session = client_sessions.get(sid)
+        if not session or not session.get('connected'):
+            emit('error_message', {"error": "Baglanti aktif degil."})
+            return
+        username = session.get('username', 'Istemci')
+
+    try:
+        import base64
+        if isinstance(file_bytes, str):
+            if ',' in file_bytes:
+                file_bytes = file_bytes.split(',', 1)[1]
+            raw_data = base64.b64decode(file_bytes)
+        else:
+            raw_data = file_bytes
+
+        inspector = build_and_send_packet(session, "file", raw_data, filename=filename)
+        emit('new_file', {
+            "sender": username,
+            "filename": filename,
+            "size": len(raw_data),
+            "is_self": True,
+            "time": datetime.now().strftime("%H:%M:%S"),
+            "was_encrypted": bool(session.get('aes_handler'))
+        })
+        emit('inspector_packet', inspector)
+        return {"ok": True}
+    except Exception as e:
+        err_msg = "Dosya gonderilemedi: {}".format(str(e))
+        emit('error_message', {"error": err_msg})
+        return {"ok": False, "error": err_msg}
+
+@socketio.on('disconnect_server')
+def handle_disconnect_server():
+    sid = request.sid
+    with session_lock:
+        session = client_sessions.get(sid)
+        if session and session.get('sock'):
+            try:
+                session['sock'].close()
+            except Exception:
+                pass
+            session['connected'] = False
+            session['sock'] = None
+    emit('connection_status', {"connected": False, "message": "Baglanti sonlandirildi."})
+
+@socketio.on('get_metrics')
+def handle_get_metrics():
+    sid = request.sid
+    with session_lock:
+        session = client_sessions.get(sid, {})
+        metrics = session.get('metrics', [])
+    emit('metrics_data', {"metrics": metrics})
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=5001)
+    args = parser.parse_args()
+
+    print("=" * 60)
+    print("  [ISTEMCI ARAYUZU] Guvenli Haberlesme Istemci Paneli")
+    print("  Tarayicida acin: http://localhost:{}".format(args.port))
+    print("=" * 60)
+    socketio.run(app, host='0.0.0.0', port=args.port, debug=False, allow_unsafe_werkzeug=True)
+
+if __name__ == '__main__':
+    main()

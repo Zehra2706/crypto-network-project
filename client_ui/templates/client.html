@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>İstemci Paneli | Güvenli Haberleşme</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="/static/js/socket.io.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Inter',sans-serif;background:#0a0d14;color:#e2e8f0;min-height:100vh;display:flex;flex-direction:column;overflow:hidden}
+
+  /* TOP BAR */
+  .topbar{background:linear-gradient(135deg,#0f1623 0%,#161d2e 100%);border-bottom:1px solid #1e2a3a;padding:0 18px;height:50px;display:flex;align-items:center;gap:12px;flex-shrink:0}
+  .topbar-logo{font-size:14px;font-weight:700;color:#34d399;display:flex;align-items:center;gap:7px}
+  .topbar-logo::before{content:'💬';font-size:15px}
+  .topbar-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .conn-dot{width:9px;height:9px;border-radius:50%;background:#374151;transition:background 0.3s}
+  .conn-dot.on{background:#34d399;animation:blink 1.6s infinite}
+  .conn-dot.err{background:#f87171}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:0.3}}
+  .conn-label{font-size:11px;color:#64748b;transition:color 0.3s}
+  .conn-label.on{color:#34d399}
+  .user-badge{background:#1e2a3a;border:1px solid #2d3f55;border-radius:4px;padding:3px 9px;font-size:11px}
+
+  /* LAYOUT */
+  .layout{display:flex;flex:1;overflow:hidden}
+  .sidebar{width:250px;border-right:1px solid #1e2a3a;display:flex;flex-direction:column;background:#0d1420;flex-shrink:0;overflow-y:auto}
+  .main-area{flex:1;display:flex;flex-direction:column;overflow:hidden}
+  .right-panel{width:272px;border-left:1px solid #1e2a3a;display:flex;flex-direction:column;background:#0d1420;flex-shrink:0;overflow-y:auto}
+
+  /* SIDEBAR SECTIONS */
+  .sec{padding:13px;border-bottom:1px solid #1e2a3a}
+  .sec-title{font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:10px}
+
+  /* FORM */
+  .form-group{margin-bottom:9px}
+  .form-label{font-size:10px;color:#64748b;margin-bottom:4px;display:block;font-weight:500}
+  .form-input{width:100%;padding:7px 9px;background:#0a0d14;border:1px solid #1e2a3a;border-radius:4px;color:#e2e8f0;font-size:12px;font-family:'Inter',sans-serif;outline:none;transition:border-color 0.2s}
+  .form-input:focus{border-color:#3b82f6}
+  .form-input:disabled{opacity:0.45;cursor:not-allowed}
+
+  /* MODE SELECTION */
+  .mode-opt{display:flex;align-items:center;gap:8px;padding:7px 9px;border:1px solid #1e2a3a;border-radius:4px;cursor:pointer;transition:all 0.2s;margin-bottom:6px}
+  .mode-opt:hover{border-color:#3b82f6;background:#0a1628}
+  .mode-opt.sel-secure{border-color:#10b981;background:rgba(16,185,129,0.06)}
+  .mode-opt.sel-insecure{border-color:#fbbf24;background:rgba(251,191,36,0.06)}
+  .mode-opt input[type=radio]{accent-color:#3b82f6}
+  .mode-opt-label{font-size:11px;font-weight:500}
+  .mode-opt.sel-secure .mode-opt-label{color:#34d399}
+  .mode-opt.sel-insecure .mode-opt-label{color:#fbbf24}
+
+  /* CRYPTO DROPDOWN - only shown in secure mode */
+  .crypto-wrap{margin-top:8px}
+  .form-select{width:100%;padding:7px 9px;background:#0a0d14;border:1px solid #1e2a3a;border-radius:4px;color:#e2e8f0;font-size:12px;font-family:'Inter',sans-serif;outline:none;transition:border-color 0.2s}
+  .form-select:focus{border-color:#3b82f6}
+  .form-select:disabled{opacity:0.45;cursor:not-allowed}
+
+  .insecure-notice{background:rgba(251,191,36,0.06);border:1px solid rgba(251,191,36,0.3);border-radius:4px;padding:7px 9px;font-size:11px;color:#fbbf24;margin-top:6px;display:none}
+
+  /* BUTTONS */
+  .btn{padding:8px 12px;border:none;border-radius:5px;font-size:12px;font-weight:600;cursor:pointer;width:100%;transition:all 0.2s;font-family:'Inter',sans-serif;margin-bottom:6px}
+  .btn:last-child{margin-bottom:0}
+  .btn-connect{background:linear-gradient(135deg,#059669,#10b981);color:#fff}
+  .btn-connect:hover:not(:disabled){background:linear-gradient(135deg,#047857,#059669);transform:translateY(-1px)}
+  .btn-disconnect{background:linear-gradient(135deg,#dc2626,#ef4444);color:#fff}
+  .btn-disconnect:hover{background:linear-gradient(135deg,#b91c1c,#dc2626);transform:translateY(-1px)}
+  .btn:disabled{opacity:0.4;cursor:not-allowed;transform:none!important}
+
+  /* SESSION INFO */
+  .info-row{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid #1a2235;font-size:11px}
+  .info-row:last-child{border-bottom:none}
+  .ik{color:#64748b}
+  .iv{color:#e2e8f0;font-weight:500;text-align:right;max-width:140px;word-break:break-all;font-size:10px}
+  .iv.green{color:#34d399}
+  .iv.yellow{color:#fbbf24}
+
+  /* CHAT */
+  .chat-box{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:7px}
+  .chat-welcome{text-align:center;padding:40px 24px;color:#374151;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+  .chat-welcome-icon{font-size:44px}
+  .chat-welcome-title{font-size:15px;font-weight:600;color:#475569}
+  .chat-welcome-sub{font-size:12px;color:#374151;line-height:1.5}
+
+  /* MESSAGES */
+  .msg{max-width:74%;padding:8px 11px;border-radius:8px;font-size:12px;line-height:1.5}
+  .msg.self{align-self:flex-end;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.25)}
+  .msg.other{align-self:flex-start;background:#1a2235;border:1px solid #2d3f55}
+  .msg-sender{font-size:10px;color:#64748b;margin-bottom:3px;font-weight:500}
+  .msg-text{color:#e2e8f0;word-break:break-word}
+  .msg-footer{display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:9px;color:#374151}
+  .enc-tag{padding:1px 5px;border-radius:2px;font-size:9px;font-weight:700}
+  .enc-tag.enc{background:rgba(16,185,129,0.1);color:#34d399}
+  .enc-tag.plain{background:rgba(251,191,36,0.1);color:#fbbf24}
+  .msg-size{font-size:9px;color:#374151}
+
+  .file-bubble{max-width:74%;padding:9px 11px;border-radius:8px;font-size:12px}
+  .file-bubble.self{align-self:flex-end;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.25)}
+  .file-bubble.other{align-self:flex-start;background:#1a2235;border:1px solid #2d3f55}
+  .file-bubble-name{color:#60a5fa;font-weight:600;margin-bottom:3px}
+  .file-bubble-meta{color:#64748b;font-size:10px}
+
+  /* CHAT INPUT */
+  .chat-footer{padding:10px 12px;border-top:1px solid #1e2a3a;background:#0d1420;flex-shrink:0}
+  .chat-input-row{display:flex;gap:7px;align-items:center}
+  .btn-attach{width:36px;height:36px;display:flex;align-items:center;justify-content:center;background:#0a0d14;border:1px solid #1e2a3a;border-radius:4px;color:#94a3b8;font-size:16px;cursor:pointer;transition:all 0.2s;flex-shrink:0;padding:0}
+  .btn-attach:hover:not(:disabled){border-color:#3b82f6;color:#60a5fa;background:rgba(59,130,246,0.08)}
+  .btn-attach:disabled{opacity:0.4;cursor:not-allowed}
+  .chat-input{flex:1;padding:8px 11px;background:#0a0d14;border:1px solid #1e2a3a;border-radius:4px;color:#e2e8f0;font-size:12px;font-family:'Inter',sans-serif;outline:none;resize:none;height:36px;transition:border-color 0.2s}
+  .chat-input:focus{border-color:#3b82f6}
+  .chat-input:disabled{opacity:0.45;cursor:not-allowed}
+  .btn-send{width:70px;padding:8px;background:linear-gradient(135deg,#1d4ed8,#3b82f6);color:#fff;border:none;border-radius:4px;font-size:12px;font-weight:600;cursor:pointer;transition:all 0.2s;font-family:'Inter',sans-serif}
+  .btn-send:hover:not(:disabled){background:linear-gradient(135deg,#1e40af,#2563eb)}
+  .btn-send:disabled{opacity:0.4;cursor:not-allowed}
+
+  /* PDF PREVIEW BAR */
+  .pdf-bar{display:none;align-items:center;gap:8px;margin-bottom:7px;padding:6px 10px;border:1px solid #10b981;border-radius:5px;background:rgba(16,185,129,0.06)}
+  .pdf-bar.show{display:flex}
+  .pdf-fname{font-size:11px;color:#e2e8f0;font-weight:500;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pdf-fsize{font-size:10px;color:#64748b;flex-shrink:0}
+  .pdf-btn-send{background:linear-gradient(135deg,#059669,#10b981);color:#fff;border:none;border-radius:4px;padding:4px 12px;font-size:11px;font-weight:600;cursor:pointer;font-family:'Inter',sans-serif;flex-shrink:0}
+  .pdf-btn-send:disabled{opacity:0.5;cursor:not-allowed}
+  .pdf-btn-cancel{background:none;border:1px solid #374151;color:#94a3b8;border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;font-family:'Inter',sans-serif;flex-shrink:0}
+
+  /* ERROR TOAST */
+  .error-toast{background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.4);border-radius:4px;padding:8px 11px;font-size:11px;color:#f87171;margin-bottom:9px;display:none;line-height:1.4}
+
+  /* RIGHT PANEL */
+  .rsec{padding:11px 12px;border-bottom:1px solid #1e2a3a}
+  .rsec-title{font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center}
+  .metric-cards{display:flex;gap:5px;margin-bottom:0}
+  .metric-card{flex:1;background:#0a0d14;border:1px solid #1e2a3a;border-radius:5px;padding:8px 6px;text-align:center}
+  .metric-card-label{font-size:9px;color:#64748b;margin-bottom:3px}
+  .metric-card-value{font-size:15px;font-weight:700;color:#e2e8f0}
+  .metric-card-unit{font-size:9px;color:#64748b}
+
+  .mtable{width:100%;border-collapse:collapse;font-size:10px}
+  .mtable th{padding:4px 6px;border-bottom:1px solid #1e2a3a;color:#64748b;text-align:left;font-size:9px}
+  .mtable td{padding:4px 6px;border-bottom:1px solid #1a2235;color:#cbd5e1}
+
+  /* INSPECTOR */
+  .inspector-feed{flex:1;overflow-y:auto;padding:7px}
+  .ins-item{padding:5px 7px;border-radius:3px;border:1px solid #1e2a3a;margin-bottom:4px;background:#0a0d14;font-family:'Consolas',monospace;font-size:9px}
+  .ins-item.in{border-left:3px solid #3b82f6}
+  .ins-item.out{border-left:3px solid #10b981}
+  .ins-header{display:flex;justify-content:space-between;margin-bottom:2px}
+  .ins-dir{font-weight:700}
+  .in .ins-dir{color:#60a5fa}
+  .out .ins-dir{color:#34d399}
+  .ins-time{color:#374151}
+  .ins-meta{color:#64748b;margin-bottom:2px}
+  .ins-hex{color:#475569;word-break:break-all;line-height:1.3}
+  .ins-empty{text-align:center;padding:20px;color:#374151;font-size:11px}
+
+  /* SCROLLBAR */
+  ::-webkit-scrollbar{width:3px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#1e2a3a;border-radius:3px}
+</style>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<div class="topbar">
+  <div class="topbar-logo">İSTEMCİ PANELİ</div>
+  <div class="topbar-right">
+    <div class="conn-dot" id="conn-dot"></div>
+    <span class="conn-label" id="conn-label">Bağlı Değil</span>
+    <div class="user-badge" id="user-badge" style="display:none">👤 <span id="hdr-username"></span></div>
+    <div class="user-badge" id="mode-badge" style="display:none"><span id="hdr-mode"></span></div>
+  </div>
+</div>
+
+<div class="layout">
+
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+
+    <!-- BAĞLANTI AYARLARI -->
+    <div class="sec">
+      <div class="sec-title">Bağlantı Ayarları</div>
+      <div id="error-toast" class="error-toast"></div>
+
+      <div class="form-group">
+        <label class="form-label">Sunucu IP Adresi</label>
+        <input id="server-ip" class="form-input" type="text" value="127.0.0.1" placeholder="192.168.1.x">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Port</label>
+        <input id="server-port" class="form-input" type="number" value="12345">
+      </div>
+      <div class="form-group" style="margin-bottom:0">
+        <label class="form-label">Kullanıcı Adı</label>
+        <input id="username" class="form-input" type="text" value="İstemci_1" placeholder="Adınız">
+      </div>
+    </div>
+
+    <!-- ÇALIŞMA MODU -->
+    <div class="sec">
+      <div class="sec-title">Çalışma Modu</div>
+
+      <!-- 1. Adım: Güvenli mi Güvensiz mi -->
+      <label class="mode-opt sel-secure" id="opt-secure" onclick="onModeChange(this,'2')">
+        <input type="radio" name="mode" value="2" checked>
+        <span class="mode-opt-label">🔒 Güvenli Mod (AES-128 Şifreli)</span>
+      </label>
+      <label class="mode-opt" id="opt-insecure" onclick="onModeChange(this,'1')">
+        <input type="radio" name="mode" value="1">
+        <span class="mode-opt-label">⚠ Güvensiz Mod (Düz Metin)</span>
+      </label>
+
+      <!-- 2. Adım: Algoritma seçimi (sadece güvenli modda görünür) -->
+      <div id="crypto-group" class="crypto-wrap">
+        <label class="form-label" style="margin-top:4px">Anahtar Dağıtım Yöntemi</label>
+        <select id="crypto-select" class="form-select">
+          <option value="1">RSA-2048</option>
+          <option value="2">Diffie-Hellman 2048</option>
+          <option value="3">ECC (ECDH - P256R1)</option>
+          <option value="4">Kyber (ML-KEM-768)</option>
+        </select>
+      </div>
+      <div id="insecure-notice" class="insecure-notice">
+        Güvensiz modda veriler <strong>şifrelenmeden</strong> gönderilir.
+      </div>
+    </div>
+
+    <!-- BAĞLAN / KES -->
+    <div class="sec">
+      <button id="btn-connect" class="btn btn-connect" onclick="connectToServer()">Sunucuya Bağlan</button>
+      <button id="btn-disconnect" class="btn btn-disconnect" style="display:none" onclick="disconnectFromServer()">Bağlantıyı Kes</button>
+    </div>
+
+    <!-- OTURUM BİLGİSİ -->
+    <div class="sec" style="flex:1">
+      <div class="sec-title">Oturum Bilgisi</div>
+      <div class="info-row"><span class="ik">Durum</span><span class="iv" id="s-status">Bağlı Değil</span></div>
+      <div class="info-row"><span class="ik">Kullanıcı</span><span class="iv" id="s-user">-</span></div>
+      <div class="info-row"><span class="ik">Mod</span><span class="iv" id="s-mode">-</span></div>
+      <div class="info-row"><span class="ik">Yöntem</span><span class="iv" id="s-method">-</span></div>
+      <div class="info-row"><span class="ik">AES Anahtarı</span><span class="iv" id="s-key" style="font-family:monospace;font-size:9px">-</span></div>
+    </div>
+
+  </div>
+
+  <!-- CHAT AREA -->
+  <div class="main-area">
+    <div class="chat-box" id="chat-box">
+      <div class="chat-welcome" id="chat-welcome">
+        <div class="chat-welcome-icon">🔒</div>
+        <div class="chat-welcome-title">Güvenli İletişim Kanalı</div>
+        <div class="chat-welcome-sub">Sol panelden sunucuya bağlanın, ardından mesajınızı yazın.</div>
+      </div>
+    </div>
+
+    <div class="chat-footer" ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event)">
+      <input type="file" id="file-input" accept="application/pdf,.pdf" style="display:none" onchange="onFileSelect(event)">
+      <div class="pdf-bar" id="pdf-bar">
+        <span style="font-size:16px">📄</span>
+        <span class="pdf-fname" id="pdf-fname">-</span>
+        <span class="pdf-fsize" id="pdf-fsize">-</span>
+        <button type="button" class="pdf-btn-send" id="pdf-btn-send" onclick="sendFile(event)">Gönder</button>
+        <button type="button" class="pdf-btn-cancel" id="pdf-btn-cancel" onclick="cancelFile(event)">✕</button>
+      </div>
+      <div class="chat-input-row">
+        <button type="button" id="btn-attach" class="btn-attach" title="PDF Ekle" disabled onclick="document.getElementById('file-input').click()">📎</button>
+        <input id="chat-input" class="chat-input" type="text" placeholder="Önce sol panelden bağlanın..." disabled>
+        <button id="btn-send" class="btn-send" disabled onclick="sendText()">Gönder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="right-panel">
+
+    <!-- EL SIKIŞMA METRİKLERİ -->
+    <div class="rsec">
+      <div class="rsec-title">El Sıkışma Metrikleri</div>
+      <div class="metric-cards">
+        <div class="metric-card">
+          <div class="metric-card-label">Üretim</div>
+          <div><span class="metric-card-value" id="met-gen">-</span><span class="metric-card-unit"> ms</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-card-label">El Sık.</div>
+          <div><span class="metric-card-value" id="met-hs">-</span><span class="metric-card-unit"> ms</span></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-card-label">Paket</div>
+          <div><span class="metric-card-value" id="met-pkt">-</span><span class="metric-card-unit"> B</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ÖLÇÜM GEÇMİŞİ -->
+    <div class="rsec">
+      <div class="rsec-title">
+        <span>Ölçüm Geçmişi</span>
+        <button onclick="exportMetrics()" style="background:none;border:1px solid #1e2a3a;color:#64748b;border-radius:3px;padding:1px 7px;font-size:9px;cursor:pointer;font-family:'Inter',sans-serif">CSV</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table class="mtable">
+          <thead><tr><th>Yöntem</th><th>Üretim</th><th>El Sık.</th><th>Paket</th></tr></thead>
+          <tbody id="metrics-tbody"><tr><td colspan="4" style="text-align:center;color:#374151;padding:8px">Henüz ölçüm yok</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- PAKEt DENETÇİSİ -->
+    <div class="rsec" style="padding-bottom:4px">
+      <div class="rsec-title">Paket Denetçisi</div>
+    </div>
+    <div class="inspector-feed" id="inspector-feed">
+      <div class="ins-empty">Paket gönderildiğinde veya alındığında hex dump burada görünür.</div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const socket = io();
+let isConnected = false;
+let selectedFile = null;
+let metricsHistory = [];
+
+// ===== MOD SEÇİMİ =====
+function onModeChange(el, val) {
+  document.querySelectorAll('.mode-opt').forEach(o => {
+    o.classList.remove('sel-secure', 'sel-insecure');
+  });
+  if (val === '2') {
+    el.classList.add('sel-secure');
+    document.getElementById('crypto-group').style.display = 'block';
+    document.getElementById('insecure-notice').style.display = 'none';
+  } else {
+    el.classList.add('sel-insecure');
+    document.getElementById('crypto-group').style.display = 'none';
+    document.getElementById('insecure-notice').style.display = 'block';
+  }
+  // Update radio
+  document.querySelectorAll('input[name="mode"]').forEach(r => { r.checked = r.value === val; });
+}
+
+// Initialize
+(function() {
+  document.getElementById('crypto-group').style.display = 'block';
+  document.getElementById('insecure-notice').style.display = 'none';
+})();
+
+// ===== BAĞLANTI =====
+function connectToServer() {
+  hideError();
+  const ip = document.getElementById('server-ip').value.trim() || '127.0.0.1';
+  const port = parseInt(document.getElementById('server-port').value) || 12345;
+  const username = document.getElementById('username').value.trim() || 'Istemci';
+  const checkedMode = document.querySelector('input[name="mode"]:checked');
+  const mode = checkedMode ? checkedMode.value : '2';
+  const crypto = mode === '2' ? document.getElementById('crypto-select').value : '0';
+
+  document.getElementById('btn-connect').disabled = true;
+  document.getElementById('btn-connect').textContent = 'Bağlanıyor...';
+
+  socket.emit('connect_server', {
+    server_ip: ip,
+    server_port: port,
+    username: username,
+    mode: mode,
+    crypto: crypto
+  });
+}
+
+function disconnectFromServer() {
+  socket.emit('disconnect_server');
+}
+
+function setConnected(connected, data) {
+  isConnected = connected;
+  const dot = document.getElementById('conn-dot');
+  const label = document.getElementById('conn-label');
+
+  if (connected) {
+    dot.className = 'conn-dot on';
+    label.textContent = 'Bağlı';
+    label.className = 'conn-label on';
+    document.getElementById('user-badge').style.display = '';
+    document.getElementById('hdr-username').textContent = data.username || '';
+    document.getElementById('mode-badge').style.display = '';
+    document.getElementById('hdr-mode').textContent = data.mode_text || '';
+
+    document.getElementById('btn-connect').style.display = 'none';
+    document.getElementById('btn-disconnect').style.display = '';
+
+    ['server-ip','server-port','username'].forEach(id => document.getElementById(id).disabled = true);
+    document.querySelectorAll('input[name="mode"]').forEach(r => r.disabled = true);
+    document.getElementById('crypto-select').disabled = true;
+
+    document.getElementById('s-status').textContent = 'Bağlı';
+    document.getElementById('s-status').className = 'iv green';
+    document.getElementById('s-user').textContent = data.username || '-';
+    document.getElementById('s-mode').textContent = data.mode_text || '-';
+    document.getElementById('s-method').textContent = data.crypto_text || '-';
+
+    document.getElementById('chat-input').disabled = false;
+    document.getElementById('chat-input').placeholder = 'Mesajınızı yazın...';
+    document.getElementById('btn-send').disabled = false;
+    document.getElementById('btn-attach').disabled = false;
+
+    const welcome = document.getElementById('chat-welcome');
+    if (welcome) welcome.style.display = 'none';
+
+    if (data.metric) {
+      addMetric(data.metric);
+      document.getElementById('met-gen').textContent = data.metric.gen_time_ms;
+      document.getElementById('met-hs').textContent = data.metric.handshake_time_ms;
+      document.getElementById('met-pkt').textContent = data.metric.packet_size_bytes;
+      document.getElementById('s-key').textContent = data.metric.key_preview || 'Yok (Açık)';
+    } else {
+      document.getElementById('s-key').textContent = 'Yok (Açık İletişim)';
+      document.getElementById('s-key').className = 'iv yellow';
+    }
+
+  } else {
+    dot.className = 'conn-dot';
+    label.textContent = 'Bağlı Değil';
+    label.className = 'conn-label';
+    document.getElementById('user-badge').style.display = 'none';
+    document.getElementById('mode-badge').style.display = 'none';
+
+    document.getElementById('btn-connect').style.display = '';
+    document.getElementById('btn-connect').disabled = false;
+    document.getElementById('btn-connect').textContent = 'Sunucuya Bağlan';
+    document.getElementById('btn-disconnect').style.display = 'none';
+
+    ['server-ip','server-port','username'].forEach(id => document.getElementById(id).disabled = false);
+    document.querySelectorAll('input[name="mode"]').forEach(r => r.disabled = false);
+    document.getElementById('crypto-select').disabled = false;
+
+    document.getElementById('s-status').textContent = 'Bağlı Değil';
+    document.getElementById('s-status').className = 'iv';
+    document.getElementById('s-user').textContent = '-';
+    document.getElementById('s-mode').textContent = '-';
+    document.getElementById('s-method').textContent = '-';
+    document.getElementById('s-key').textContent = '-';
+
+    document.getElementById('chat-input').disabled = true;
+    document.getElementById('chat-input').placeholder = 'Önce sol panelden bağlanın...';
+    document.getElementById('btn-send').disabled = true;
+    document.getElementById('btn-attach').disabled = true;
+    cancelFile();
+  }
+}
+
+// ===== CHAT =====
+function sendText() {
+  const input = document.getElementById('chat-input');
+  const text = input.value.trim();
+  if (!text || !isConnected) return;
+  socket.emit('send_text', {text: text});
+  input.value = '';
+}
+
+document.getElementById('chat-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }
+});
+
+function addMessage(data) {
+  const box = document.getElementById('chat-box');
+  const welcome = document.getElementById('chat-welcome');
+  if (welcome) welcome.style.display = 'none';
+
+  const encTag = data.was_encrypted
+    ? '<span class="enc-tag enc">🔒 Şifreli</span>'
+    : '<span class="enc-tag plain">⚠ Açık</span>';
+
+  const sizeInfo = data.total_bytes ? `<span class="msg-size">${formatBytes(data.total_bytes)}</span>` : '';
+
+  const div = document.createElement('div');
+  div.className = 'msg ' + (data.is_self ? 'self' : 'other');
+  div.innerHTML = `
+    <div class="msg-sender">${escHtml(data.sender)}</div>
+    <div class="msg-text">${escHtml(data.text)}</div>
+    <div class="msg-footer"><span>${data.time}</span><span style="display:flex;gap:4px;align-items:center">${sizeInfo}${encTag}</span></div>
+  `;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+// ===== PDF =====
+function setPdfFile(file) {
+  if (!file) return;
+  if (!file.type.includes('pdf') && !file.name.toLowerCase().endsWith('.pdf')) {
+    showError('Lütfen geçerli bir PDF dosyası seçin.'); return;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    showError('Dosya çok büyük (max 20 MB).'); return;
+  }
+  if (!isConnected) {
+    showError('Dosya göndermek için önce sunucuya bağlanın.'); return;
+  }
+  selectedFile = file;
+  const btn = document.getElementById('pdf-btn-send');
+  btn.textContent = 'Gönder';
+  btn.disabled = false;
+  document.getElementById('pdf-fname').textContent = file.name;
+  document.getElementById('pdf-fsize').textContent = formatBytes(file.size);
+  document.getElementById('pdf-bar').classList.add('show');
+}
+
+function onFileSelect(e) {
+  const f = e.target.files && e.target.files[0];
+  if (f) setPdfFile(f);
+}
+
+function onDragOver(e) {
+  e.preventDefault(); e.stopPropagation();
+}
+function onDragLeave(e) {
+  e.preventDefault(); e.stopPropagation();
+}
+function onDrop(e) {
+  e.preventDefault(); e.stopPropagation();
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) setPdfFile(f);
+}
+
+function cancelFile(e) {
+  if (e) e.stopPropagation();
+  selectedFile = null;
+  document.getElementById('file-input').value = '';
+  document.getElementById('pdf-bar').classList.remove('show');
+  const btn = document.getElementById('pdf-btn-send');
+  btn.textContent = 'Gönder';
+  btn.disabled = false;
+}
+
+function sendFile(e) {
+  if (e) e.stopPropagation();
+  if (!selectedFile || !isConnected) {
+    showError('Bağlantı yok veya dosya seçilmedi.'); return;
+  }
+  const btn = document.getElementById('pdf-btn-send');
+  const fname = selectedFile.name;
+  btn.textContent = 'Gönderiliyor...';
+  btn.disabled = true;
+  const reader = new FileReader();
+  reader.onerror = function() {
+    showError('Dosya okunamadı.');
+    btn.textContent = 'Gönder'; btn.disabled = false;
+  };
+  reader.onload = function(ev) {
+    try {
+      socket.emit('send_file', {
+        filename: fname,
+        file_bytes: ev.target.result
+      }, function(res) {
+        cancelFile();
+        if (res && res.error) showError(res.error);
+      });
+    } catch (err) {
+      showError('Dosya gönderilemedi.');
+      btn.textContent = 'Gönder'; btn.disabled = false;
+    }
+  };
+  reader.readAsDataURL(selectedFile);
+}
+
+function addFileMessage(data) {
+  const box = document.getElementById('chat-box');
+  const welcome = document.getElementById('chat-welcome');
+  if (welcome) welcome.style.display = 'none';
+
+  const encTag = data.was_encrypted
+    ? '<span class="enc-tag enc">🔒 Şifreli</span>'
+    : '<span class="enc-tag plain">⚠ Açık</span>';
+
+  // İndirme linki: alınan dosyalar için (saved_filename varsa)
+  const dlBtn = data.saved_filename
+    ? `<a href="/downloads/${encodeURIComponent(data.saved_filename)}" target="_blank" download
+         style="display:inline-flex;align-items:center;gap:5px;margin-top:7px;padding:5px 12px;
+                background:linear-gradient(135deg,#1d4ed8,#3b82f6);border-radius:5px;
+                color:#fff;font-size:11px;font-weight:600;text-decoration:none;">
+         ⬇ İndir</a>`
+    : `<span style="display:inline-block;margin-top:5px;font-size:10px;color:#34d399">✓ Gönderildi</span>`;
+
+  const div = document.createElement('div');
+  div.className = 'file-bubble ' + (data.is_self ? 'self' : 'other');
+  div.innerHTML = `
+    <div style="display:flex;align-items:flex-start;gap:10px">
+      <span style="font-size:28px;line-height:1">📄</span>
+      <div style="flex:1;min-width:0">
+        <div class="file-bubble-name" style="word-break:break-all">${escHtml(data.filename)}</div>
+        <div class="file-bubble-meta">${formatBytes(data.size)} &bull; ${data.time} ${encTag}</div>
+        ${dlBtn}
+      </div>
+    </div>
+  `;
+  box.appendChild(div);
+  box.scrollTop = box.scrollHeight;
+}
+
+
+// ===== INSPECTOR =====
+function addInspectorItem(pkt) {
+  const feed = document.getElementById('inspector-feed');
+  const empty = feed.querySelector('.ins-empty');
+  if (empty) empty.remove();
+
+  const div = document.createElement('div');
+  div.className = 'ins-item ' + (pkt.direction === 'OUT' ? 'out' : 'in');
+  div.innerHTML = `
+    <div class="ins-header">
+      <span class="ins-dir">${pkt.direction === 'OUT' ? '▲ GÖNDER' : '▼ ALINAN'}</span>
+      <span class="ins-time">${pkt.time}</span>
+    </div>
+    <div class="ins-meta">Tip: ${pkt.type} | ${formatBytes(pkt.total_bytes)} | ${pkt.was_encrypted ? '🔒 Şifreli' : '⚠ Açık'}</div>
+    <div class="ins-hex">${pkt.hex_preview}</div>
+  `;
+  feed.insertBefore(div, feed.firstChild);
+  while (feed.children.length > 30) feed.removeChild(feed.lastChild);
+}
+
+// ===== METRİKLER =====
+function addMetric(m) {
+  metricsHistory.push(m);
+  renderMetricsTable();
+}
+
+function renderMetricsTable() {
+  const tbody = document.getElementById('metrics-tbody');
+  if (!metricsHistory.length) {
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#374151;padding:8px">Henüz ölçüm yok</td></tr>';
+    return;
+  }
+  tbody.innerHTML = [...metricsHistory].reverse().slice(0, 10).map(m => `
+    <tr>
+      <td style="font-size:9px">${escHtml(m.method)}</td>
+      <td>${m.gen_time_ms}</td>
+      <td>${m.handshake_time_ms}</td>
+      <td>${m.packet_size_bytes}</td>
+    </tr>
+  `).join('');
+}
+
+function exportMetrics() {
+  if (!metricsHistory.length) { alert('Henüz ölçüm yok.'); return; }
+  const rows = ['Yöntem,Üretim(ms),El Sıkışma(ms),Paket(B),Zaman'];
+  metricsHistory.forEach(m => {
+    rows.push([m.method, m.gen_time_ms, m.handshake_time_ms, m.packet_size_bytes, m.time].join(','));
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.join('\n')], {type:'text/csv'}));
+  a.download = 'istemci_metrikler.csv';
+  a.click();
+}
+
+// ===== HATA GÖSTER =====
+function showError(msg) {
+  const el = document.getElementById('error-toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  document.getElementById('conn-dot').className = 'conn-dot err';
+  document.getElementById('btn-connect').disabled = false;
+  document.getElementById('btn-connect').textContent = 'Sunucuya Bağlan';
+}
+
+function hideError() {
+  document.getElementById('error-toast').style.display = 'none';
+  document.getElementById('conn-dot').className = 'conn-dot';
+}
+
+// ===== FORMAT =====
+function formatBytes(b) {
+  if (b == null || b === undefined) return '-';
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  return (b / 1048576).toFixed(1) + ' MB';
+}
+
+function escHtml(s) {
+  if (!s && s !== 0) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ===== SOCKET.IO EVENTS =====
+socket.on('connect', () => { console.log('[+] Flask paneline bağlandı'); });
+
+socket.on('session_ready', (data) => { console.log('[+] Oturum hazır:', data.sid); });
+
+socket.on('connection_status', (data) => {
+  if (data.connected) {
+    setConnected(true, data);
+  } else {
+    setConnected(false, {});
+    if (data.error) showError(data.error);
+  }
+});
+
+socket.on('new_message', (data) => { addMessage(data); });
+
+socket.on('new_file', (data) => { addFileMessage(data); });
+
+socket.on('inspector_packet', (pkt) => { addInspectorItem(pkt); });
+
+socket.on('error_message', (data) => { showError(data.error || 'Bir hata oluştu.'); });
+</script>
+</body>
+</html>
