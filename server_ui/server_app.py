@@ -44,7 +44,9 @@ SERVER_STORAGE_DIR = os.path.join(os.path.dirname(__file__), "server_received")
 os.makedirs(SERVER_STORAGE_DIR, exist_ok=True)
 
 # Sunucu Durum Yönetimi
+MAX_CLIENTS = 2
 clients = []
+pending_clients = {}
 client_aes_keys = {}
 client_meta = {}
 server_metrics = []
@@ -148,6 +150,18 @@ def recv_exact(sock, num_bytes):
         data.extend(packet)
     return bytes(data)
 
+def recv_frame(sock):
+    size_data = recv_exact(sock, 4)
+    if not size_data:
+        raise ConnectionError("Baglanti kapandi.")
+    size = int.from_bytes(size_data, byteorder='big')
+    if size <= 0 or size > 10 * 1024 * 1024:
+        raise ValueError("Gecersiz paket boyutu.")
+    payload = recv_exact(sock, size)
+    if not payload:
+        raise ConnectionError("Baglanti kapandi.")
+    return payload, size
+
 def inspect_and_save_payload(payload_bytes, client_name, raw_incoming_len, was_encrypted):
     try:
         header_len = struct.unpack("!I", payload_bytes[:4])[0]
@@ -204,7 +218,8 @@ def inspect_and_save_payload(payload_bytes, client_name, raw_incoming_len, was_e
             broadcast_state()
 
     except Exception as parse_err:
-        log_event("ERROR", "Paket cozumleme hatasi: {}".format(parse_err))
+        print("[!] Paket cozumleme hatasi:", parse_err)
+        log_event("ERROR", "Gelen paket çözümlenemedi.")
 
 def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
     with lock:
@@ -217,7 +232,8 @@ def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
                 decrypted_payload = sender_aes.decrypt(payload)
                 was_encrypted = True
             except Exception as e:
-                log_event("ERROR", "Sifre cozme hatasi ({}): {}".format(client_name, e))
+                print("[!] Sifre cozme hatasi ({}): {}".format(client_name, e))
+                log_event("ERROR", "Şifre çözme işlemi başarısız oldu ({}).".format(client_name))
                 return
         else:
             decrypted_payload = payload
@@ -254,7 +270,8 @@ def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
                         "size": fwd_size
                     })
                 except Exception as e:
-                    log_event("ERROR", "Yonlendirme hatasi ({}): {}".format(target_name, e))
+                    print("[!] Yonlendirme hatasi ({}): {}".format(target_name, e))
+                    log_event("ERROR", "Paket {} tarafına iletilemedi.".format(target_name))
 
         broadcast_state()
 
@@ -282,6 +299,19 @@ def handle_client(client_sock, addr):
             return
 
         # client.py: sendall(username), sleep(0.05), sendall(mode), sleep(0.05), sendall(crypto)
+        # Kullanıcı adı sonu [1-2][0-4] ile bitiyorsa devamındaki mode+crypto baytlarını yakalamak için kısa bekleme
+        if len(name_data) >= 2 and name_data[-1:] in (b'0', b'1', b'2', b'3', b'4') and name_data[-2:-1] in (b'1', b'2'):
+            client_sock.settimeout(0.25)
+            try:
+                while True:
+                    extra = client_sock.recv(1024)
+                    if not extra:
+                        break
+                    name_data += extra
+            except socket.timeout:
+                pass
+            client_sock.settimeout(10.0)
+
         # Veri bazen birleşik gelir. Son 2 byte mode+crypto olabilir.
         # Güvenli parse: son byte crypto (0-4), önceki byte mode (1-2), geri kalanı username
         if len(name_data) >= 3:
@@ -305,7 +335,7 @@ def handle_client(client_sock, addr):
                     return
                 crypto_choice = crypto_data.decode('utf-8').strip()
         elif len(name_data) == 2:
-            # mode + crypto sadece gelmiş (username olmadan - olmaması gerekir ama güvenli olalım)
+            client_name = ""
             mode_choice = name_data[0:1].decode('utf-8').strip()
             crypto_choice = name_data[1:2].decode('utf-8').strip()
         else:
@@ -321,7 +351,7 @@ def handle_client(client_sock, addr):
                 return
             crypto_choice = crypto_data.decode('utf-8').strip()
 
-        client_sock.settimeout(None)
+        client_sock.settimeout(300.0)
 
         # Mod doğrulama
         if mode_choice not in ('1', '2'):
@@ -330,16 +360,45 @@ def handle_client(client_sock, addr):
             crypto_choice = '1' if mode_choice == '2' else '0'
 
         with lock:
-            if len(clients) > 0 and active_mode is not None:
+            if not client_name:
+                error_msg = "Lütfen geçerli bir kullanıcı adı girin."
+                client_sock.sendall(b'E' + error_msg.encode('utf-8'))
+                time.sleep(0.05)
+                client_sock.close()
+                return
+
+            if len(clients) + len(pending_clients) >= MAX_CLIENTS:
+                error_msg = "Sunucu dolu. En fazla 2 istemci bağlanabilir."
+                client_sock.sendall(b'E' + error_msg.encode('utf-8'))
+                time.sleep(0.05)
+                client_sock.close()
+                log_event("WARNING", "{} sunucu kapasitesi (2 istemci) dolu olduğu için reddedildi.".format(client_name))
+                return
+
+            existing_names = {
+                m.get("name", "").strip().lower() for m in client_meta.values()
+            } | {
+                p.get("name", "").strip().lower() for p in pending_clients.values()
+            }
+            if client_name.lower() in existing_names:
+                error_msg = "Bu kullanıcı adı zaten kullanılıyor. Lütfen farklı bir isim girin."
+                client_sock.sendall(b'E' + error_msg.encode('utf-8'))
+                time.sleep(0.05)
+                client_sock.close()
+                log_event("WARNING", "{} aynı kullanıcı adı nedeniyle reddedildi.".format(client_name))
+                return
+
+            if (len(clients) + len(pending_clients)) > 0 and active_mode is not None:
                 if mode_choice != active_mode:
-                    error_msg = "Hata: Karsı taraf {} kullanıyor.".format(MODE_NAMES.get(active_mode, active_mode))
-                    client_sock.sendall(b'E')
-                    client_sock.sendall(error_msg.encode('utf-8'))
+                    error_msg = "Karşı taraf şu anda {} kullanıyor.".format(MODE_NAMES.get(active_mode, active_mode))
+                    client_sock.sendall(b'E' + error_msg.encode('utf-8'))
+                    time.sleep(0.05)
                     client_sock.close()
                     log_event("WARNING", "{} mod uyumsuzlugu nedeniyle reddedildi.".format(client_name))
                     return
 
-            if len(clients) == 0:
+            pending_clients[client_sock] = {"name": client_name}
+            if len(clients) == 0 and len(pending_clients) == 1:
                 active_mode = mode_choice
                 active_crypto_choice = crypto_choice
 
@@ -362,9 +421,7 @@ def handle_client(client_sock, addr):
                 client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
                 client_sock.sendall(pem_public_key)
 
-                size_data = recv_exact(client_sock, 4)
-                aes_key_size = int.from_bytes(size_data, byteorder='big')
-                encrypted_aes_key = recv_exact(client_sock, aes_key_size)
+                encrypted_aes_key, _ = recv_frame(client_sock)
 
                 dec_start = time.perf_counter()
                 aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]
@@ -399,9 +456,7 @@ def handle_client(client_sock, addr):
                 client_sock.sendall(len(server_dh_public_bytes).to_bytes(4, byteorder='big'))
                 client_sock.sendall(server_dh_public_bytes)
 
-                client_pub_size_data = recv_exact(client_sock, 4)
-                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
-                client_dh_public_pem = recv_exact(client_sock, client_pub_size)
+                client_dh_public_pem, client_pub_size = recv_frame(client_sock)
 
                 deriv_start = time.perf_counter()
                 client_dh_public_key = load_peer_public_key(client_dh_public_pem)
@@ -436,9 +491,7 @@ def handle_client(client_sock, addr):
                 client_sock.sendall(len(server_ecdh_public_bytes).to_bytes(4, byteorder='big'))
                 client_sock.sendall(server_ecdh_public_bytes)
 
-                client_pub_size_data = recv_exact(client_sock, 4)
-                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
-                client_ecdh_public_pem = recv_exact(client_sock, client_pub_size)
+                client_ecdh_public_pem, client_pub_size = recv_frame(client_sock)
 
                 deriv_start = time.perf_counter()
                 client_ecdh_public_key = load_peer_ecdh_public_key(client_ecdh_public_pem)
@@ -472,9 +525,7 @@ def handle_client(client_sock, addr):
                 client_sock.sendall(len(server_ml_kem_pub).to_bytes(4, byteorder='big'))
                 client_sock.sendall(server_ml_kem_pub)
 
-                cipher_size_data = recv_exact(client_sock, 4)
-                cipher_size = int.from_bytes(cipher_size_data, byteorder='big')
-                ciphertext = recv_exact(client_sock, cipher_size)
+                ciphertext, cipher_size = recv_frame(client_sock)
 
                 dec_start = time.perf_counter()
                 aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]
@@ -502,6 +553,9 @@ def handle_client(client_sock, addr):
             log_event("INFO", "{} Guvensiz Modda baglandi (Duz metin iletim)".format(client_name))
 
         with lock:
+            pending_clients.pop(client_sock, None)
+            if not server_running or not tcp_active or len(clients) >= MAX_CLIENTS:
+                return
             clients.append(client_sock)
             client_meta[client_sock] = {
                 "name": client_name,
@@ -512,6 +566,8 @@ def handle_client(client_sock, addr):
                 "packets_in": 0,
                 "packets_out": 0
             }
+
+        client_sock.settimeout(None)
 
         broadcast_state()
         if metric_record:
@@ -531,17 +587,19 @@ def handle_client(client_sock, addr):
     except ConnectionResetError:
         pass
     except Exception as e:
-        log_event("WARNING", "Istemci baglanti hatasi ({}): {}".format(client_name, e))
+        print("[!] Istemci baglanti hatasi ({}): {}".format(client_name, e))
+        log_event("WARNING", "İstemci bağlantısı kesildi ({}).".format(client_name))
     finally:
         log_event("DISCONNECT", "Baglanti kapandi: {} ({}:{})".format(client_name, addr[0], addr[1]))
         with lock:
+            pending_clients.pop(client_sock, None)
             if client_sock in clients:
                 clients.remove(client_sock)
             if client_sock in client_aes_keys:
                 del client_aes_keys[client_sock]
             if client_sock in client_meta:
                 del client_meta[client_sock]
-            if len(clients) == 0:
+            if len(clients) == 0 and len(pending_clients) == 0:
                 active_mode = None
                 active_crypto_choice = None
         try:
@@ -583,9 +641,10 @@ def start_tcp_server(port=12345):
         return True, "Sunucu {} portunda baslatildi.".format(TCP_PORT)
     except Exception as e:
         tcp_active = False
-        log_event("ERROR", "TCP Sunucusu baslatılamadi: {}".format(e))
+        print("[!] TCP Sunucusu baslatilamadi:", e)
+        log_event("ERROR", "TCP sunucusu başlatılamadı. Port kullanımda olabilir veya geçersiz.")
         broadcast_state()
-        return False, str(e)
+        return False, "Sunucu başlatılamadı. Port kullanımda olabilir veya geçersiz."
 
 def stop_tcp_server():
     global tcp_active, tcp_server_sock, active_mode, active_crypto_choice
@@ -599,12 +658,13 @@ def stop_tcp_server():
         pass
 
     with lock:
-        for c in list(clients):
+        for c in list(clients) + list(pending_clients.keys()):
             try:
                 c.close()
             except Exception:
                 pass
         clients.clear()
+        pending_clients.clear()
         client_aes_keys.clear()
         client_meta.clear()
         active_mode = None

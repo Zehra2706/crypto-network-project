@@ -192,7 +192,7 @@
       </div>
       <div class="form-group" style="margin-bottom:0">
         <label class="form-label">Kullanıcı Adı</label>
-        <input id="username" class="form-input" type="text" value="İstemci_1" placeholder="Adınız">
+        <input id="username" class="form-input" type="text" value="" placeholder="Benzersiz adınızı girin...">
       </div>
     </div>
 
@@ -238,7 +238,6 @@
       <div class="info-row"><span class="ik">Kullanıcı</span><span class="iv" id="s-user">-</span></div>
       <div class="info-row"><span class="ik">Mod</span><span class="iv" id="s-mode">-</span></div>
       <div class="info-row"><span class="ik">Yöntem</span><span class="iv" id="s-method">-</span></div>
-      <div class="info-row"><span class="ik">AES Anahtarı</span><span class="iv" id="s-key" style="font-family:monospace;font-size:9px">-</span></div>
     </div>
 
   </div>
@@ -352,13 +351,19 @@ function connectToServer() {
   hideError();
   const ip = document.getElementById('server-ip').value.trim() || '127.0.0.1';
   const port = parseInt(document.getElementById('server-port').value) || 12345;
-  const username = document.getElementById('username').value.trim() || 'Istemci';
+  const username = document.getElementById('username').value.trim();
+  if (!username) {
+    showError('Lütfen bir kullanıcı adı girin.');
+    return;
+  }
   const checkedMode = document.querySelector('input[name="mode"]:checked');
   const mode = checkedMode ? checkedMode.value : '2';
   const crypto = mode === '2' ? document.getElementById('crypto-select').value : '0';
 
   document.getElementById('btn-connect').disabled = true;
-  document.getElementById('btn-connect').textContent = 'Bağlanıyor...';
+  document.getElementById('btn-connect').textContent = (mode === '2' && crypto === '2')
+    ? 'DH hazırlanıyor, bekleyin...'
+    : 'Bağlanıyor...';
 
   socket.emit('connect_server', {
     server_ip: ip,
@@ -413,10 +418,6 @@ function setConnected(connected, data) {
       document.getElementById('met-gen').textContent = data.metric.gen_time_ms;
       document.getElementById('met-hs').textContent = data.metric.handshake_time_ms;
       document.getElementById('met-pkt').textContent = data.metric.packet_size_bytes;
-      document.getElementById('s-key').textContent = data.metric.key_preview || 'Yok (Açık)';
-    } else {
-      document.getElementById('s-key').textContent = 'Yok (Açık İletişim)';
-      document.getElementById('s-key').className = 'iv yellow';
     }
 
   } else {
@@ -440,7 +441,6 @@ function setConnected(connected, data) {
     document.getElementById('s-user').textContent = '-';
     document.getElementById('s-mode').textContent = '-';
     document.getElementById('s-method').textContent = '-';
-    document.getElementById('s-key').textContent = '-';
 
     document.getElementById('chat-input').disabled = true;
     document.getElementById('chat-input').placeholder = 'Önce sol panelden bağlanın...';

@@ -32,7 +32,7 @@ from crypto.aes_handler import AESHandler
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.config['SECRET_KEY'] = 'client_secret_key_crypto_2026'
-socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading', max_http_buffer_size=50*1024*1024)
+socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading', max_http_buffer_size=50*1024*1024, ping_timeout=180, ping_interval=25)
 
 DOWNLOADS_DIR = os.path.join(os.path.dirname(__file__), "downloads")
 os.makedirs(DOWNLOADS_DIR, exist_ok=True)
@@ -66,6 +66,18 @@ def recv_exact(sock, n):
             return None
         data.extend(chunk)
     return bytes(data)
+
+def recv_frame(sock):
+    size_data = recv_exact(sock, 4)
+    if not size_data:
+        raise ConnectionError("Baglanti kapandi.")
+    size = int.from_bytes(size_data, byteorder='big')
+    if size <= 0 or size > 10 * 1024 * 1024:
+        raise ValueError("Gecersiz paket boyutu.")
+    payload = recv_exact(sock, size)
+    if not payload:
+        raise ConnectionError("Baglanti kapandi.")
+    return payload, size
 
 # ===== Packet builder =====
 def build_and_send_packet(session, packet_type, payload_bytes, filename=None):
@@ -226,8 +238,25 @@ def handle_connect_server(data):
     if not server_ip:
         server_ip = '127.0.0.1'
 
-    server_port = int(data.get('server_port', 12345))
-    username = data.get('username', 'Istemci').strip() or 'Istemci'
+    try:
+        server_port = int(data.get('server_port', 12345))
+        if not (1 <= server_port <= 65535):
+            raise ValueError("Port aralik disi")
+    except (TypeError, ValueError):
+        emit('connection_status', {
+            "connected": False,
+            "error": "Geçersiz port numarası. Lütfen kontrol edip tekrar deneyin."
+        })
+        return
+
+    username = str(data.get('username', '')).strip()
+    if not username:
+        emit('connection_status', {
+            "connected": False,
+            "error": "Lütfen bir kullanıcı adı girin."
+        })
+        return
+
     mode_choice = str(data.get('mode', '2')).strip()
     if mode_choice not in ('1', '2'):
         mode_choice = '2'
@@ -242,13 +271,37 @@ def handle_connect_server(data):
     try:
         sock.connect((server_ip, server_port))
     except socket.timeout:
-        emit('connection_status', {"connected": False, "error": "Zaman asimi: {}:{} adresinde sunucu acik degil veya guvenlik duvari engelliyor.".format(server_ip, server_port)})
+        try:
+            sock.close()
+        except Exception:
+            pass
+        emit('connection_status', {
+            "connected": False,
+            "error": "Bağlantı zaman aşımına uğradı. Lütfen sunucunun açık olduğundan emin olup tekrar deneyin."
+        })
         return
-    except Exception as e:
-        emit('connection_status', {"connected": False, "error": "Sunucuya baglanamadi ({}:{}): {}".format(server_ip, server_port, str(e))})
+    except ConnectionRefusedError:
+        try:
+            sock.close()
+        except Exception:
+            pass
+        emit('connection_status', {
+            "connected": False,
+            "error": "Sunucu şu anda aktif değil veya bağlantıyı kabul etmiyor."
+        })
+        return
+    except Exception:
+        try:
+            sock.close()
+        except Exception:
+            pass
+        emit('connection_status', {
+            "connected": False,
+            "error": "Sunucuya bağlanılamadı. Lütfen bağlantı bilgilerinizi kontrol edip tekrar deneyin."
+        })
         return
 
-    sock.settimeout(10.0)
+    sock.settimeout(15.0)
 
     # Handshake: username + mode + crypto (orijinal client.py protokolü ile birebir)
     try:
@@ -261,23 +314,28 @@ def handle_connect_server(data):
         status = sock.recv(1)
         if not status:
             sock.close()
-            emit('connection_status', {"connected": False, "error": "Sunucu cevap vermedi."})
+            emit('connection_status', {"connected": False, "error": "Sunucu yanıt vermedi. Lütfen tekrar deneyin."})
             return
         if status == b'E':
             err = sock.recv(1024).decode('utf-8', errors='replace')
             sock.close()
-            emit('connection_status', {"connected": False, "error": err})
+            emit('connection_status', {"connected": False, "error": err or "Sunucu bağlantıyı reddetti."})
             return
         if status != b'O':
             sock.close()
-            emit('connection_status', {"connected": False, "error": "Beklenmedik sunucu yaniti."})
+            emit('connection_status', {"connected": False, "error": "Sunucudan beklenmeyen yanıt alındı."})
             return
     except Exception as e:
-        sock.close()
-        emit('connection_status', {"connected": False, "error": "Protokol baslangiç hatasi: {}".format(str(e))})
+        print("[!] Protokol baslangic hatasi:", e)
+        try:
+            sock.close()
+        except Exception:
+            pass
+        emit('connection_status', {"connected": False, "error": "Sunucu ile bağlantı başlatılamadı. Lütfen tekrar deneyin."})
         return
 
-    sock.settimeout(30.0)
+    # Diffie-Hellman 2048 parametre uretimi uzun surdugu icin genis zaman asimi taninir
+    sock.settimeout(300.0 if crypto_choice == '2' else 60.0)
 
     # Güvenli Mod El Sikisma
     aes_handler = None
@@ -289,8 +347,7 @@ def handle_connect_server(data):
 
             if crypto_choice == '1':
                 # RSA-2048: Sunucu pub key gönderir, biz AES üretip şifreleyerek göndeririz
-                pub_key_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
-                pem_public_key = recv_exact(sock, pub_key_size)
+                pem_public_key, _ = recv_frame(sock)
 
                 gen_start = time.perf_counter()
                 aes_key = os.urandom(16)
@@ -313,14 +370,12 @@ def handle_connect_server(data):
                     "enc_proc_ms": round(enc_time, 2),
                     "handshake_time_ms": round(total_time, 2),
                     "packet_size_bytes": packet_size,
-                    "key_preview": aes_key.hex()[:12] + "...",
                     "time": datetime.now().strftime("%H:%M:%S")
                 }
 
             elif crypto_choice == '2':
                 # DH 2048
-                server_pub_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
-                server_dh_public_pem = recv_exact(sock, server_pub_size)
+                server_dh_public_pem, _ = recv_frame(sock)
                 server_dh_public_key = load_peer_public_key(server_dh_public_pem)
 
                 gen_start = time.perf_counter()
@@ -344,14 +399,12 @@ def handle_connect_server(data):
                     "enc_proc_ms": round(deriv_time, 2),
                     "handshake_time_ms": round(total_time, 2),
                     "packet_size_bytes": packet_size,
-                    "key_preview": aes_key.hex()[:12] + "...",
                     "time": datetime.now().strftime("%H:%M:%S")
                 }
 
             elif crypto_choice == '3':
                 # ECC ECDH
-                server_pub_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
-                server_ecdh_public_pem = recv_exact(sock, server_pub_size)
+                server_ecdh_public_pem, _ = recv_frame(sock)
                 server_ecdh_public_key = load_peer_ecdh_public_key(server_ecdh_public_pem)
 
                 gen_start = time.perf_counter()
@@ -375,14 +428,12 @@ def handle_connect_server(data):
                     "enc_proc_ms": round(deriv_time, 2),
                     "handshake_time_ms": round(total_time, 2),
                     "packet_size_bytes": packet_size,
-                    "key_preview": aes_key.hex()[:12] + "...",
                     "time": datetime.now().strftime("%H:%M:%S")
                 }
 
             elif crypto_choice == '4':
                 # ML-KEM-768 (Kyber)
-                server_pub_size = int.from_bytes(recv_exact(sock, 4), byteorder='big')
-                server_ml_kem_pub = recv_exact(sock, server_pub_size)
+                server_ml_kem_pub, _ = recv_frame(sock)
 
                 encap_start = time.perf_counter()
                 ciphertext, shared_key = encapsulate_ml_kem(server_ml_kem_pub)
@@ -402,18 +453,30 @@ def handle_connect_server(data):
                     "enc_proc_ms": round(encap_time, 2),
                     "handshake_time_ms": round(total_time, 2),
                     "packet_size_bytes": packet_size,
-                    "key_preview": aes_key.hex()[:12] + "...",
                     "time": datetime.now().strftime("%H:%M:%S")
                 }
 
+    except socket.timeout:
+        try:
+            sock.close()
+        except Exception:
+            pass
+        emit('connection_status', {"connected": False, "error": "Bağlantı kurulumu zaman aşımına uğradı. Lütfen tekrar deneyin."})
+        return
     except Exception as e:
-        sock.close()
-        emit('connection_status', {"connected": False, "error": "El sikisma hatasi: {}".format(str(e))})
+        print("[!] El sikisma hatasi:", e)
+        try:
+            sock.close()
+        except Exception:
+            pass
+        emit('connection_status', {"connected": False, "error": "Güvenli bağlantı kurulamadı. Lütfen ayarlarınızı kontrol edip tekrar deneyin."})
         return
 
     sock.settimeout(None)
 
     with session_lock:
+        if sid not in client_sessions:
+            client_sessions[sid] = {"metrics": []}
         client_sessions[sid].update({
             "connected": True,
             "sock": sock,
@@ -462,7 +525,8 @@ def handle_send_text(data):
         })
         emit('inspector_packet', inspector)
     except Exception as e:
-        emit('error_message', {"error": "Mesaj gonderilemedi: {}".format(str(e))})
+        print("[!] Mesaj gonderme hatasi:", e)
+        emit('error_message', {"error": "Mesaj gönderilemedi. Lütfen bağlantınızı kontrol edin."})
 
 @socketio.on('send_file')
 def handle_send_file(data):
@@ -498,7 +562,8 @@ def handle_send_file(data):
         emit('inspector_packet', inspector)
         return {"ok": True}
     except Exception as e:
-        err_msg = "Dosya gonderilemedi: {}".format(str(e))
+        print("[!] Dosya gonderme hatasi:", e)
+        err_msg = "Dosya gönderilemedi. Lütfen bağlantınızı kontrol edin."
         emit('error_message', {"error": err_msg})
         return {"ok": False, "error": err_msg}
 

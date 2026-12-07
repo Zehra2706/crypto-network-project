@@ -169,6 +169,7 @@
     <!-- SERVER CONTROL -->
     <div class="sec">
       <div class="sec-title">TCP Sunucu Kontrolü</div>
+      <div id="server-error-toast" style="display:none;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.4);border-radius:4px;padding:7px 9px;font-size:11px;color:#f87171;margin-bottom:8px;line-height:1.4"></div>
       <div class="port-row">
         <input id="tcp-port-input" class="port-input" type="number" value="12345" placeholder="Port">
       </div>
@@ -341,7 +342,15 @@ function exportMetrics() {
 // ========== SOCKET EVENTS ==========
 socket.on('connect', () => { console.log('[+] Panele bağlandı'); });
 
-socket.on('server_control_status', (data) => { console.log('toggle:', data); });
+socket.on('server_control_status', (data) => {
+  const errEl = document.getElementById('server-error-toast');
+  if (data && data.success === false) {
+    errEl.textContent = data.message || 'Sunucu işlemi gerçekleştirilemedi.';
+    errEl.style.display = 'block';
+  } else {
+    errEl.style.display = 'none';
+  }
+});
 
 socket.on('state_update', (state) => {
   tcpActive = state.tcp_active;
