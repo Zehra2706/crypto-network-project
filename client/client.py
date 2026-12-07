@@ -117,20 +117,27 @@ def start_client():
     global aes_handler
 
     client_name = input("Kullanıcı Adı: ").strip()
-
-    print("\n--- Çalışma Modu Seçin ---")
-    print("1. Güvensiz Mod (Şifresiz)")
-    print("2. Güvenli Mod (AES Şifreli)")
-    mode_choice = input("Seçiminiz (1/2): ").strip()
+    while True:
+        print("\n--- Çalışma Modu Seçin ---")
+        print("1. Güvensiz Mod (Şifresiz)")
+        print("2. Güvenli Mod (AES Şifreli)")
+        mode_choice = input("Seçiminiz (1/2): ").strip()
+        if mode_choice in ("1", "2"):
+            break
+        print("[-] Geçersiz seçim! Lütfen 1 veya 2 girin.")
 
     crypto_choice = "0"
     if mode_choice == "2":
-        print("\n--- Şifreleme Yöntemi Seçin ---")
-        print("1. RSA-2048")
-        print("2. Diffie-Hellman 2048")
-        print("3. ECC (ECDH)")
-        print("4. Kyber (ML-KEM-768)")
-        crypto_choice = input("Seçiminiz (1-4): ").strip()
+        while True:
+            print("\n--- Şifreleme Yöntemi Seçin ---")
+            print("1. RSA-2048")
+            print("2. Diffie-Hellman 2048")
+            print("3. ECC (ECDH)")
+            print("4. Kyber (ML-KEM-768)")
+            crypto_choice = input("Seçiminiz (1-4): ").strip()
+            if crypto_choice in ("1", "2", "3", "4"):
+                break
+            print("[-] Geçersiz seçim! Lütfen 1 ile 4 arasında bir sayı girin.")
 
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -144,9 +151,8 @@ def start_client():
 
     print("[+] Sunucuya bağlanıldı.")
     
-    sock.sendall(client_name.encode('utf-8'))
-    sock.sendall(mode_choice.encode('utf-8'))
-    sock.sendall(crypto_choice.encode('utf-8'))
+    handshake_intro = f"{client_name}\n{mode_choice}\n{crypto_choice}\n"
+    sock.sendall(handshake_intro.encode('utf-8'))
 
     status_byte = sock.recv(1)
     if status_byte == b'E':

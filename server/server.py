@@ -40,6 +40,7 @@ def udp_discovery_listener():
 
 active_mode = None
 active_crypto_choice = None
+active_connections = 0
 
 # Dosyaların kaydedileceği klasör
 SERVER_STORAGE_DIR = os.path.join(os.path.dirname(__file__), "server_received")
@@ -63,6 +64,18 @@ def recv_exact(sock, num_bytes):
             return None
         data.extend(packet)
     return bytes(data)
+
+# Sunucudan gelen veriyi satır satır okur ve satır sonuna kadar olan kısmı döndürür.
+def recv_line(sock):
+    data = bytearray()
+    while True:
+        ch = sock.recv(1)
+        if not ch:
+            return None
+        if ch == b'\n':
+            break
+        data.extend(ch)
+    return data.decode('utf-8').strip()
 
 #Sunucuya gelen paketi JSON başlığı ve asıl içerik olarak ikiye ayırır gelen veri metinse konsola yazdırır PDF dosyasıysa sunucunun klasörüne kaydeder.
 def inspect_and_save_payload(payload_bytes: bytes, client_name: str):
@@ -121,33 +134,43 @@ def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
 
 # İstemci bağlantısını yönetir mod ve şifreleme tercihini kontrol eder ve güvenli moddaysa seçilen şifreleme algoritması ile el sıkışma gerçekleştirir.
 def handle_client(client_sock, addr):
-    global active_mode, active_crypto_choice
+    global active_mode, active_crypto_choice, active_connections
     print(f"[+] Yeni bağlantı sağlandı: {addr}")
     
     client_name = "Bilinmeyen"
+    counted_in_limit = False
     try:
-        client_name = client_sock.recv(1024).decode('utf-8').strip()
-        mode_choice = recv_exact(client_sock, 1).decode('utf-8').strip()
-        crypto_choice = recv_exact(client_sock, 1).decode('utf-8').strip()
+        client_name = recv_line(client_sock)
+        mode_choice = recv_line(client_sock)
+        crypto_choice = recv_line(client_sock)
+
+        if not client_name or not mode_choice or not crypto_choice:
+            return
+
+        if mode_choice not in ("1", "2") or (mode_choice == "2" and crypto_choice not in ("1", "2", "3", "4")):
+            client_sock.sendall(b'E')
+            client_sock.sendall("[-] Hata: Geçersiz mod veya şifreleme seçimi.".encode('utf-8'))
+            return
 
         with lock:
-            if len(clients) >= 2:
+            if active_connections >= 2:
                 client_sock.sendall(b'E')
                 client_sock.sendall("[-] Hata: Sunucu dolu (Maksimum 2 istemci).".encode('utf-8'))
-                client_sock.close()
                 return
             
-            if len(clients) > 0 and active_mode is not None:
+            if active_connections > 0 and active_mode is not None:
                 if mode_choice != active_mode:
                     error_msg = "[-] Hata: Karşı taraf Güvenli Modda çalışıyor." if active_mode == '2' else "[-] Hata: Karşı taraf Güvensiz Modda çalışıyor."
                     client_sock.sendall(b'E')
                     client_sock.sendall(error_msg.encode('utf-8'))
-                    client_sock.close()
                     return
             
-            if len(clients) == 0:
+            if active_connections == 0:
                 active_mode = mode_choice
                 active_crypto_choice = crypto_choice
+
+            active_connections += 1
+            counted_in_limit = True
 
         client_sock.sendall(b'O')
 
@@ -186,8 +209,8 @@ def handle_client(client_sock, addr):
 
             forward_data(client_sock, payload, client_name)
 
-    except ConnectionResetError:
-        pass
+    except (ConnectionResetError, TypeError, AttributeError, ValueError) as e:
+        print(f"[-] İstemci bağlantısı kesildi veya el sıkışma tamamlanamadı ({client_name}): {e}")
     finally:
         print(f"[-] Bağlantı koptu: {addr}")
         with lock:
@@ -195,7 +218,9 @@ def handle_client(client_sock, addr):
                 clients.remove(client_sock)
             if client_sock in client_aes_keys:
                 del client_aes_keys[client_sock]
-            if len(clients) == 0:
+            if counted_in_limit:
+                active_connections -= 1
+            if active_connections == 0:
                 active_mode = None
                 active_crypto_choice = None
         client_sock.close()
