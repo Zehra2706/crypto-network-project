@@ -106,7 +106,6 @@ def build_and_send_packet(session, packet_type, payload_bytes, filename=None):
         "total_bytes": len(wire),
         "payload_bytes": len(full_payload),
         "was_encrypted": was_encrypted,
-        "hex_preview": wire[:64].hex(),
         "time": datetime.now().strftime("%H:%M:%S")
     }
 
@@ -169,17 +168,6 @@ def tcp_listener(sid, sock):
                     "time": datetime.now().strftime("%H:%M:%S"),
                     "was_encrypted": was_encrypted
                 }, to=sid)
-
-            # Paket denetcisi
-            socketio.emit('inspector_packet', {
-                "direction": "IN",
-                "type": msg_type,
-                "total_bytes": total_size + 4,
-                "payload_bytes": total_size,
-                "was_encrypted": was_encrypted,
-                "hex_preview": payload[:64].hex(),
-                "time": datetime.now().strftime("%H:%M:%S")
-            }, to=sid)
 
         except Exception:
             break
@@ -515,7 +503,7 @@ def handle_send_text(data):
 
     try:
         formatted = "{}: {}".format(username, text)
-        inspector = build_and_send_packet(session, "text", formatted.encode('utf-8'))
+        build_and_send_packet(session, "text", formatted.encode('utf-8'))
         emit('new_message', {
             "sender": username,
             "text": text,
@@ -523,7 +511,6 @@ def handle_send_text(data):
             "time": datetime.now().strftime("%H:%M:%S"),
             "was_encrypted": bool(session.get('aes_handler'))
         })
-        emit('inspector_packet', inspector)
     except Exception as e:
         print("[!] Mesaj gonderme hatasi:", e)
         emit('error_message', {"error": "Mesaj gönderilemedi. Lütfen bağlantınızı kontrol edin."})
@@ -550,7 +537,7 @@ def handle_send_file(data):
         else:
             raw_data = file_bytes
 
-        inspector = build_and_send_packet(session, "file", raw_data, filename=filename)
+        build_and_send_packet(session, "file", raw_data, filename=filename)
         emit('new_file', {
             "sender": username,
             "filename": filename,
@@ -559,7 +546,6 @@ def handle_send_file(data):
             "time": datetime.now().strftime("%H:%M:%S"),
             "was_encrypted": bool(session.get('aes_handler'))
         })
-        emit('inspector_packet', inspector)
         return {"ok": True}
     except Exception as e:
         print("[!] Dosya gonderme hatasi:", e)
