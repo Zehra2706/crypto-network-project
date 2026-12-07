@@ -1,28 +1,86 @@
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+import time
 
+# ECDH anahtar değişimi ve AES anahtarı türetme işlemleri için kullanılır.
+def client_ecdh_handshake(sock, recv_exact, start_time):
+    print("[*] Sunucudan ECDH Public Key bekleniyor...")
+    server_pub_size_data = recv_exact(sock, 4)
+    server_pub_size = int.from_bytes(server_pub_size_data, byteorder='big')
+    server_ecdh_public_pem = recv_exact(sock, server_pub_size)
+    
+    server_ecdh_public_key = load_peer_ecdh_public_key(server_ecdh_public_pem)
+
+    gen_start = time.perf_counter()
+    client_ecdh_private = generate_ecdh_private_key()
+    client_ecdh_public_bytes = get_ecdh_public_bytes(client_ecdh_private)
+    gen_time = (time.perf_counter() - gen_start) * 1000
+    
+    sock.sendall(len(client_ecdh_public_bytes).to_bytes(4, byteorder='big'))
+    sock.sendall(client_ecdh_public_bytes)
+    
+    deriv_start = time.perf_counter()
+    aes_key = derive_ecdh_shared_key(client_ecdh_private, server_ecdh_public_key)[:16]  # AES-128
+    deriv_time = (time.perf_counter() - deriv_start) * 1000
+    total_time = (time.perf_counter() - start_time) * 1000
+
+    print(f" Alınan ECDH Public Key: {server_pub_size} byte")
+    print(f" Gönderilen ECDH Public Key: {len(client_ecdh_public_bytes)} byte")
+    print(f" ECDH Anahtar Üretim Süresi: {gen_time:.2f} ms")
+    print(f" Ortak Sır Türetme Süresi: {deriv_time:.2f} ms")
+    print(f" Toplam ECC El Sıkışma Süresi: {total_time:.2f} ms")
+    print("[+] ECC (ECDH) ortak anahtarı türetildi ve AES şifreleme aktifleştirildi!")
+
+    return aes_key
+
+# Sunucu tarafında ECDH anahtar değişimi ve AES anahtarı türetme işlemleri için kullanılır.
+def server_ecdh_handshake(client_sock, recv_exact, start_time):
+    print("ECC (ECDH) anahtar değişimi başlatılıyor...")
+    gen_start = time.perf_counter()
+    server_ecdh_private = generate_ecdh_private_key()
+    server_ecdh_public_bytes = get_ecdh_public_bytes(server_ecdh_private)
+    gen_time = (time.perf_counter() - gen_start) * 1000
+
+    client_sock.sendall(len(server_ecdh_public_bytes).to_bytes(4, byteorder='big'))
+    client_sock.sendall(server_ecdh_public_bytes)
+
+    client_pub_size_data = recv_exact(client_sock, 4)
+    client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
+    client_ecdh_public_pem = recv_exact(client_sock, client_pub_size)
+
+    deriv_start = time.perf_counter()
+    client_ecdh_public_key = load_peer_ecdh_public_key(client_ecdh_public_pem)
+    aes_key = derive_ecdh_shared_key(server_ecdh_private, client_ecdh_public_key)[:16]  # AES-128
+    deriv_time = (time.perf_counter() - deriv_start) * 1000
+    total_time = (time.perf_counter() - start_time) * 1000
+
+    print(f" Gönderilen ECDH Public Key Boyutu: {len(server_ecdh_public_bytes)} byte")
+    print(f" Alınan ECDH Public Key Boyutu: {client_pub_size} byte")
+    print(f" Anahtar Üretim Süresi: {gen_time:.2f} ms")
+    print(f" Ortak Sır Türetme Süresi: {deriv_time:.2f} ms")
+    print(f" Toplam ECC El Sıkışma Süresi: {total_time:.2f} ms")
+
+    return aes_key
+
+# ECDH (Elliptic Curve Diffie-Hellman) özel anahtar üretir.
 def generate_ecdh_private_key():
-    """SECP256R1 (NIST P-256) eğrisi üzerinden özel anahtar üretir."""
     return ec.generate_private_key(ec.SECP256R1())
 
+# Karşı tarafa göndermek için Public Key'i PEM formatına çevirir.
 def get_ecdh_public_bytes(private_key) -> bytes:
-    """Açık anahtarı ağdan gönderilecek PEM formatına dönüştürür."""
     public_key = private_key.public_key()
     return public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo
     )
 
+# Karşı tarafa gelen PEM baytlarını EC Public Key nesnesine çevirir.
 def load_peer_ecdh_public_key(pem_bytes: bytes):
-    """Ağdan gelen PEM baytlarını EC Public Key nesnesine çevirir."""
     return serialization.load_pem_public_key(pem_bytes)
 
+#ECDH ile kendi özel ve karşı tarafın açık anahtarından ortak bir gizli nokta hesaplar 16 baytlık AES-128 anahtarı türetir.
 def derive_ecdh_shared_key(private_key, peer_public_key) -> bytes:
-    """
-    ECDH ile ortak gizli noktayı hesaplar ve HKDF-SHA256 kullanarak
-    32 baytlık (AES-256) simetrik anahtar türetir.
-    """
     shared_point = private_key.exchange(ec.ECDH(), peer_public_key)
     derived_aes_key = HKDF(
         algorithm=hashes.SHA256(),

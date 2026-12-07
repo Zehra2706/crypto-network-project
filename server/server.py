@@ -7,24 +7,13 @@ import time
 import json
 import traceback
 
-# 1. Proje ana dizinini EN BAŞTA arama yoluna ekle
+# Proje ana dizini en basta arama yoluna eklenir.
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from crypto.diffie_helman_handler import (
-    generate_dh_parameters,
-    generate_dh_private_key,
-    get_dh_public_bytes,
-    load_peer_public_key,
-    derive_shared_key,
-)
-from crypto.ecdh_handler import (
-    generate_ecdh_private_key,
-    get_ecdh_public_bytes,
-    load_peer_ecdh_public_key,
-    derive_ecdh_shared_key,
-)
-from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_aes_key
-from crypto.ml_kem_handler import generate_ml_kem_keypair, decapsulate_ml_kem
+from crypto.diffie_helman_handler import server_dh_handshake
+from crypto.ecdh_handler import server_ecdh_handshake
+from crypto.rsa_handler import server_rsa_handshake
+from crypto.ml_kem_handler import server_ml_kem_handshake
 from crypto.aes_handler import AESHandler
 
 HOST = "0.0.0.0"
@@ -34,6 +23,21 @@ clients = []
 client_aes_keys = {}
 lock = threading.Lock()
 
+DISCOVERY_PORT = 12346  # TCP portundan farklı bir UDP portu
+
+# ip adresini almak için kullanılır.
+def udp_discovery_listener():
+    udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    udp_sock.bind(("", DISCOVERY_PORT))
+    while True:
+        try:
+            data, addr = udp_sock.recvfrom(1024)
+            if data == b"DISCOVER_CRYPTO_SERVER":
+                udp_sock.sendto(b"CRYPTO_SERVER_HERE", addr)
+        except Exception:
+            pass
+
 active_mode = None
 active_crypto_choice = None
 
@@ -41,6 +45,7 @@ active_crypto_choice = None
 SERVER_STORAGE_DIR = os.path.join(os.path.dirname(__file__), "server_received")
 os.makedirs(SERVER_STORAGE_DIR, exist_ok=True)
 
+# Verinin eksiksiz gönderilmesini saglar. 
 def send_all(sock, data):
     total_sent = 0
     while total_sent < len(data):
@@ -49,8 +54,8 @@ def send_all(sock, data):
             raise RuntimeError("Soket bağlantısı koptu.")
         total_sent += sent
 
+# Verinin eksiksiz alınmasını saglar.
 def recv_exact(sock, num_bytes):
-    """Belirtilen bayt kadar veriyi eksiksiz toplar."""
     data = bytearray()
     while len(data) < num_bytes:
         packet = sock.recv(num_bytes - len(data))
@@ -59,8 +64,8 @@ def recv_exact(sock, num_bytes):
         data.extend(packet)
     return bytes(data)
 
+#Sunucuya gelen paketi JSON başlığı ve asıl içerik olarak ikiye ayırır gelen veri metinse konsola yazdırır PDF dosyasıysa sunucunun klasörüne kaydeder.
 def inspect_and_save_payload(payload_bytes: bytes, client_name: str):
-    """Hem Güvenli hem Güvensiz modda gelen JSON paketini çözer, ekrana basar veya kaydeder."""
     try:
         header_len = struct.unpack("!I", payload_bytes[:4])[0]
         header_bytes = payload_bytes[4:4 + header_len]
@@ -78,11 +83,12 @@ def inspect_and_save_payload(payload_bytes: bytes, client_name: str):
     except Exception as parse_err:
         print(f"[-] Paket çözümleme/loglama hatası: {parse_err}")
 
+# Veriyi gönderen istemciden alır şifreli ise çözer sunucu tarafında loglar ve diğer istemcilere yönlendirir.    
 def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
     with lock:
         sender_key = client_aes_keys.get(sender_sock)
 
-        # Gönderici şifreli moddaysa veriyi çöz, güvensiz moddaysa veri zaten açıktır
+        # Gönderici şifreli moddaysa veriyi çöz güvensiz moddaysa veri zaten açıktır
         if sender_key:
             try:
                 sender_aes = AESHandler(sender_key)
@@ -113,6 +119,7 @@ def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
                     print("[-] Yönlendirme hatası:")
                     traceback.print_exc()
 
+# İstemci bağlantısını yönetir mod ve şifreleme tercihini kontrol eder ve güvenli moddaysa seçilen şifreleme algoritması ile el sıkışma gerçekleştirir.
 def handle_client(client_sock, addr):
     global active_mode, active_crypto_choice
     print(f"[+] Yeni bağlantı sağlandı: {addr}")
@@ -124,6 +131,12 @@ def handle_client(client_sock, addr):
         crypto_choice = recv_exact(client_sock, 1).decode('utf-8').strip()
 
         with lock:
+            if len(clients) >= 2:
+                client_sock.sendall(b'E')
+                client_sock.sendall("[-] Hata: Sunucu dolu (Maksimum 2 istemci).".encode('utf-8'))
+                client_sock.close()
+                return
+            
             if len(clients) > 0 and active_mode is not None:
                 if mode_choice != active_mode:
                     error_msg = "[-] Hata: Karşı taraf Güvenli Modda çalışıyor." if active_mode == '2' else "[-] Hata: Karşı taraf Güvensiz Modda çalışıyor."
@@ -138,128 +151,22 @@ def handle_client(client_sock, addr):
 
         client_sock.sendall(b'O')
 
-        # Güvenli Mod ve Metrik Ölçümleri
+        # Güvenli Mod
         if mode_choice == "2":
             print(f"[+] {client_name} bağlandı. Mod: Güvenli Mod, Yöntem: {crypto_choice}")
             start_time = time.perf_counter()
 
             if crypto_choice == '1':
-                # --- RSA-2048 METRİKLERİ ---
-                print("[*] RSA-2048 anahtar değişimi başlatılıyor...")
-                gen_start = time.perf_counter()
-                private_key, public_key = generate_rsa_keys()
-                pem_public_key = get_public_key_pem(public_key)
-                gen_time = (time.perf_counter() - gen_start) * 1000
-
-                client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
-                client_sock.sendall(pem_public_key)
-                
-                size_data = recv_exact(client_sock, 4)
-                aes_key_size = int.from_bytes(size_data, byteorder='big')
-                encrypted_aes_key = recv_exact(client_sock, aes_key_size)
-                
-                dec_start = time.perf_counter()
-                aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]  # AES-128
-                dec_time = (time.perf_counter() - dec_start) * 1000
-                total_time = (time.perf_counter() - start_time) * 1000
-
-                with lock:
-                    client_aes_keys[client_sock] = aes_key
-
-                print(f"[METRİK [SERVER]] Gönderilen RSA Public Key Boyutu: {len(pem_public_key)} byte")
-                print(f"[METRİK [SERVER]] Alınan Şifreli AES Key Boyutu: {len(encrypted_aes_key)} byte")
-                print(f"[METRİK [SERVER]] Anahtar Üretim Süresi: {gen_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Şifre Çözme Süresi: {dec_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Toplam RSA El Sıkışma Süresi: {total_time:.2f} ms")
-
+                aes_key = server_rsa_handshake(client_sock, recv_exact, start_time)
             elif crypto_choice == '2':
-                # --- DIFFIE-HELLMAN METRİKLERİ ---
-                print("[*] Diffie-Hellman anahtar değişimi başlatılıyor...")
-                gen_start = time.perf_counter()
-                dh_params = generate_dh_parameters()
-                server_dh_private = generate_dh_private_key(dh_params)
-                server_dh_public_bytes = get_dh_public_bytes(server_dh_private)
-                gen_time = (time.perf_counter() - gen_start) * 1000
-
-                client_sock.sendall(len(server_dh_public_bytes).to_bytes(4, byteorder='big'))
-                client_sock.sendall(server_dh_public_bytes)
-                
-                client_pub_size_data = recv_exact(client_sock, 4)
-                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
-                client_dh_public_pem = recv_exact(client_sock, client_pub_size)
-                
-                deriv_start = time.perf_counter()
-                client_dh_public_key = load_peer_public_key(client_dh_public_pem)
-                aes_key = derive_shared_key(server_dh_private, client_dh_public_key)[:16]  # AES-128
-                deriv_time = (time.perf_counter() - deriv_start) * 1000
-                total_time = (time.perf_counter() - start_time) * 1000
-
-                with lock:
-                    client_aes_keys[client_sock] = aes_key
-
-                print(f"[METRİK [SERVER]] Gönderilen DH Public Key Boyutu: {len(server_dh_public_bytes)} byte")
-                print(f"[METRİK [SERVER]] Alınan DH Public Key Boyutu: {client_pub_size} byte")
-                print(f"[METRİK [SERVER]] Anahtar Üretim Süresi: {gen_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Ortak Sır Türetme Süresi: {deriv_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Toplam DH El Sıkışma Süresi: {total_time:.2f} ms")
-
+                aes_key = server_dh_handshake(client_sock, recv_exact, start_time)
             elif crypto_choice == '3':
-                # --- ECC (ECDH) METRİKLERİ ---
-                print("[*] ECC (ECDH) anahtar değişimi başlatılıyor...")
-                gen_start = time.perf_counter()
-                server_ecdh_private = generate_ecdh_private_key()
-                server_ecdh_public_bytes = get_ecdh_public_bytes(server_ecdh_private)
-                gen_time = (time.perf_counter() - gen_start) * 1000
-
-                client_sock.sendall(len(server_ecdh_public_bytes).to_bytes(4, byteorder='big'))
-                client_sock.sendall(server_ecdh_public_bytes)
-
-                client_pub_size_data = recv_exact(client_sock, 4)
-                client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
-                client_ecdh_public_pem = recv_exact(client_sock, client_pub_size)
-
-                deriv_start = time.perf_counter()
-                client_ecdh_public_key = load_peer_ecdh_public_key(client_ecdh_public_pem)
-                aes_key = derive_ecdh_shared_key(server_ecdh_private, client_ecdh_public_key)[:16]  # AES-128
-                deriv_time = (time.perf_counter() - deriv_start) * 1000
-                total_time = (time.perf_counter() - start_time) * 1000
-
-                with lock:
-                    client_aes_keys[client_sock] = aes_key
-
-                print(f"[METRİK [SERVER]] Gönderilen ECDH Public Key Boyutu: {len(server_ecdh_public_bytes)} byte")
-                print(f"[METRİK [SERVER]] Alınan ECDH Public Key Boyutu: {client_pub_size} byte")
-                print(f"[METRİK [SERVER]] Anahtar Üretim Süresi: {gen_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Ortak Sır Türetme Süresi: {deriv_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Toplam ECC El Sıkışma Süresi: {total_time:.2f} ms")
-
+                aes_key = server_ecdh_handshake(client_sock, recv_exact, start_time)
             elif crypto_choice == '4':
-                # --- ML-KEM-768 METRİKLERİ ---
-                print("[*] ML-KEM-768 anahtar değişimi başlatılıyor...")
-                gen_start = time.perf_counter()
-                server_ml_kem_pub, server_ml_kem_priv = generate_ml_kem_keypair()
-                gen_time = (time.perf_counter() - gen_start) * 1000
+                aes_key = server_ml_kem_handshake(client_sock, recv_exact, start_time)
 
-                client_sock.sendall(len(server_ml_kem_pub).to_bytes(4, byteorder='big'))
-                client_sock.sendall(server_ml_kem_pub)
-                
-                cipher_size_data = recv_exact(client_sock, 4)
-                cipher_size = int.from_bytes(cipher_size_data, byteorder='big')
-                ciphertext = recv_exact(client_sock, cipher_size)
-                
-                dec_start = time.perf_counter()
-                aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]  # AES-128
-                dec_time = (time.perf_counter() - dec_start) * 1000
-                total_time = (time.perf_counter() - start_time) * 1000
-
-                with lock:
-                    client_aes_keys[client_sock] = aes_key
-
-                print(f"[METRİK [SERVER]] Gönderilen ML-KEM Public Key Boyutu: {len(server_ml_kem_pub)} byte")
-                print(f"[METRİK [SERVER]] Alınan Ciphertext Boyutu: {cipher_size} byte")
-                print(f"[METRİK [SERVER]] Anahtar Üretim Süresi: {gen_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Decapsulation Süresi: {dec_time:.2f} ms")
-                print(f"[METRİK [SERVER]] Toplam ML-KEM El Sıkışma Süresi: {total_time:.2f} ms")
+            with lock:
+                client_aes_keys[client_sock] = aes_key
         else:
             print(f"[+] {client_name} bağlandı. Mod: Güvensiz Mod (Şifrelemesiz)")
 
@@ -293,7 +200,9 @@ def handle_client(client_sock, addr):
                 active_crypto_choice = None
         client_sock.close()
 
+# Sunucuyu başlatır ve gelen istemci bağlantılarını dinler.
 def start_server():
+    threading.Thread(target=udp_discovery_listener, daemon=True).start()
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind((HOST, PORT))

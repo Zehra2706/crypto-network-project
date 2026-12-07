@@ -2,10 +2,67 @@ from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import os
+import time
 
-# 1. SUNUCU TARAFINDA ÇALIŞACAK FONKSİYONLAR
+# RSA-2048 anahtar değişimi ve AES anahtarı türetme işlemleri için kullanılır.
+def client_rsa_handshake(sock, recv_exact, start_time):
+    print("[*] Sunucudan RSA Public Key bekleniyor...")
+    pub_key_size_data = recv_exact(sock, 4)
+    pub_key_size = int.from_bytes(pub_key_size_data, byteorder='big')
+    pem_public_key = recv_exact(sock, pub_key_size)
+    
+    gen_start = time.perf_counter()
+    aes_key = os.urandom(16)  # Doküman gereği AES-128
+    gen_time = (time.perf_counter() - gen_start) * 1000
+
+    enc_start = time.perf_counter()
+    encrypted_aes_key = encrypt_aes_key_with_server_public(pem_public_key, aes_key)
+    enc_time = (time.perf_counter() - enc_start) * 1000
+
+    sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
+    sock.sendall(encrypted_aes_key)
+    
+    total_time = (time.perf_counter() - start_time) * 1000
+
+    print(f" Alınan RSA Public Key: {pub_key_size} byte")
+    print(f" Gönderilen Şifreli AES Key: {len(encrypted_aes_key)} byte")
+    print(f" AES-128 Üretim Süresi: {gen_time:.4f} ms")
+    print(f" RSA Şifreleme Süresi: {enc_time:.2f} ms")
+    print(f" Toplam RSA El Sıkışma Süresi: {total_time:.2f} ms")
+    print("[+] AES anahtarı RSA ile şifrelenip sunucuya gönderildi ve şifreleme aktifleşti!")
+
+    return aes_key
+
+# Sunucu tarafında RSA-2048 anahtar değişimi ve AES anahtarı türetme işlemleri için kullanılır.
+def server_rsa_handshake(client_sock, recv_exact, start_time):
+    print("RSA-2048 anahtar değişimi başlatılıyor...")
+    gen_start = time.perf_counter()
+    private_key, public_key = generate_rsa_keys()
+    pem_public_key = get_public_key_pem(public_key)
+    gen_time = (time.perf_counter() - gen_start) * 1000
+
+    client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
+    client_sock.sendall(pem_public_key)
+    
+    size_data = recv_exact(client_sock, 4)
+    aes_key_size = int.from_bytes(size_data, byteorder='big')
+    encrypted_aes_key = recv_exact(client_sock, aes_key_size)
+    
+    dec_start = time.perf_counter()
+    aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]  # AES-128
+    dec_time = (time.perf_counter() - dec_start) * 1000
+    total_time = (time.perf_counter() - start_time) * 1000
+
+    print(f" Gönderilen RSA Public Key Boyutu: {len(pem_public_key)} byte")
+    print(f" Alınan Şifreli AES Key Boyutu: {len(encrypted_aes_key)} byte")
+    print(f" Anahtar Üretim Süresi: {gen_time:.2f} ms")
+    print(f" Şifre Çözme Süresi: {dec_time:.2f} ms")
+    print(f" Toplam RSA El Sıkışma Süresi: {total_time:.2f} ms")
+
+    return aes_key
+
+# Sunucu tarafı için RSA-2048 anahtar çifti üretir.
 def generate_rsa_keys():
-    """Sunucu için RSA-048 anahtar çifti üretir."""
     private_key = rsa.generate_private_key(
         public_exponent=65537,
         key_size=2048
@@ -13,15 +70,15 @@ def generate_rsa_keys():
     public_key = private_key.public_key()
     return private_key, public_key
 
+# İstemciye göndermek için Public Key'i PEM formatına çevirir.
 def get_public_key_pem(public_key):
-    """Public key'i istemciye gönderebilmek için PEM formatına çevirir."""
     return public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo
     )
 
+# İstemciden gelen şifreli AES anahtarını sunucunun Private Key'i ile çözer.
 def decrypt_aes_key(private_key, encrypted_aes_key):
-    """İstemciden gelen şifreli AES anahtarını sunucunun Private Key'i ile çözer."""
     aes_key = private_key.decrypt(
         encrypted_aes_key,
         padding.OAEP(
@@ -32,10 +89,8 @@ def decrypt_aes_key(private_key, encrypted_aes_key):
     )
     return aes_key
 
-
-# 2. İSTEMCİ TARAFINDA ÇALIŞACAK FONKSİYONLAR
+# İstemci tarafı için AES anahtarını sunucunun Public Key'i ile şifreler.
 def encrypt_aes_key_with_server_public(pem_public_key_data, aes_key):
-    """Sunucudan gelen Public Key'i yükler ve rastgele üretilen AES anahtarını bu key ile şifreler."""
     public_key = serialization.load_pem_public_key(pem_public_key_data)
     
     encrypted_aes_key = public_key.encrypt(
@@ -47,4 +102,5 @@ def encrypt_aes_key_with_server_public(pem_public_key_data, aes_key):
         )
     )
     return encrypted_aes_key
+
 

@@ -1,17 +1,70 @@
 # crypto/ml_kem_handler.py
 from pqcrypto.kem.ml_kem_768 import keygen, encaps, decaps
+import time
 
+# ML-KEM-768 (Kyber) anahtar değişimi ve AES anahtarı türetme işlemleri için kullanılır.
+def client_ml_kem_handshake(sock, recv_exact, start_time):
+    print("[*] Sunucudan ML-KEM-768 Public Key bekleniyor...")
+    server_pub_size_data = recv_exact(sock, 4)
+    server_pub_size = int.from_bytes(server_pub_size_data, byteorder='big')
+    server_ml_kem_pub = recv_exact(sock, server_pub_size)
+
+    encap_start = time.perf_counter()
+    ciphertext, shared_key = encapsulate_ml_kem(server_ml_kem_pub)
+    encap_time = (time.perf_counter() - encap_start) * 1000
+
+    sock.sendall(len(ciphertext).to_bytes(4, byteorder='big'))
+    sock.sendall(ciphertext)
+
+    aes_key = shared_key[:16]  # AES-128
+    total_time = (time.perf_counter() - start_time) * 1000
+
+    print(f" Alınan ML-KEM Public Key: {server_pub_size} byte")
+    print(f" Gönderilen Ciphertext Boyutu: {len(ciphertext)} byte")
+    print(f" Kapsülleme (Encapsulation) Süresi: {encap_time:.2f} ms")
+    print(f" Toplam ML-KEM El Sıkışma Süresi: {total_time:.2f} ms")
+    print("[+] ML-KEM-768 ortak anahtarı (KEM) ile AES şifreleme aktifleştirildi!")
+
+    return aes_key
+
+# Sunucu tarafında ML-KEM-768 anahtar değişimi ve AES anahtarı türetme işlemleri için kullanılır.
+def server_ml_kem_handshake(client_sock, recv_exact, start_time):
+    print("ML-KEM-768 anahtar değişimi başlatılıyor...")
+    gen_start = time.perf_counter()
+    server_ml_kem_pub, server_ml_kem_priv = generate_ml_kem_keypair()
+    gen_time = (time.perf_counter() - gen_start) * 1000
+
+    client_sock.sendall(len(server_ml_kem_pub).to_bytes(4, byteorder='big'))
+    client_sock.sendall(server_ml_kem_pub)
+    
+    cipher_size_data = recv_exact(client_sock, 4)
+    cipher_size = int.from_bytes(cipher_size_data, byteorder='big')
+    ciphertext = recv_exact(client_sock, cipher_size)
+    
+    dec_start = time.perf_counter()
+    aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]  # AES-128
+    dec_time = (time.perf_counter() - dec_start) * 1000
+    total_time = (time.perf_counter() - start_time) * 1000
+
+    print(f" Gönderilen ML-KEM Public Key Boyutu: {len(server_ml_kem_pub)} byte")
+    print(f" Alınan Ciphertext Boyutu: {cipher_size} byte")
+    print(f" Anahtar Üretim Süresi: {gen_time:.2f} ms")
+    print(f" Decapsulation Süresi: {dec_time:.2f} ms")
+    print(f" Toplam ML-KEM El Sıkışma Süresi: {total_time:.2f} ms")
+
+    return aes_key
+
+# Sunucu tarafı için ML-KEM-768 anahtar çifti üretir."
 def generate_ml_kem_keypair():
-    """Sunucu tarafı için ML-KEM-768 anahtar çifti üretir."""
     public_key, private_key = keygen()
     return public_key, private_key
 
+# İstemci tarafı için ML-KEM-768 kapsülleme işlemi yapar.
 def encapsulate_ml_kem(server_public_key):
-    """İstemci tarafı: Sunucunun açık anahtarı ile ciphertext ve 32-byte ortak sır (shared secret) üretir."""
     ciphertext, shared_secret = encaps(server_public_key)
     return ciphertext, shared_secret
 
+# Sunucu tarafı için ML-KEM-768 kapsül çözme işlemi yapar.
 def decapsulate_ml_kem(private_key, ciphertext):
-    """Sunucu tarafı: Gelen ciphertext'i gizli anahtar ile çözerek aynı ortak sırrı elde eder."""
     shared_secret = decaps(private_key, ciphertext)
     return shared_secret
