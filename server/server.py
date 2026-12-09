@@ -219,7 +219,7 @@ def handle_client(client_sock, addr):
 
             forward_data(client_sock, payload, client_name)
 
-    except (ConnectionResetError, TypeError, AttributeError, ValueError) as e:
+    except (OSError, TypeError, AttributeError, ValueError) as e:
         print(f"[-] İstemci bağlantısı kesildi veya el sıkışma tamamlanamadı ({client_name}): {e}")
     finally:
         print(f"[-] Bağlantı koptu: {addr}")

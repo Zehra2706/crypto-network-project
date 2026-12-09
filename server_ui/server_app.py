@@ -49,6 +49,7 @@ MAX_CLIENTS = 2
 clients = []
 pending_clients = {}
 client_aes_keys = {}
+client_aes_types = {}
 client_meta = {}
 server_metrics = []
 traffic_logs = []
@@ -74,6 +75,11 @@ MODE_NAMES = {
     "2": "Güvenli Mod (AES-128)"
 }
 
+AES_TYPE_NAMES = {
+    "1": "Kütüphaneli AES-128 (GCM)",
+    "2": "Manuel / Kütüphanesiz AES-128 (CBC)"
+}
+
 def log_event(level, message, details=None):
     entry = {
         "time": datetime.now().strftime("%H:%M:%S.%f")[:-3],
@@ -96,11 +102,15 @@ def broadcast_state():
         for s, m in client_meta.items():
             has_key = s in client_aes_keys
             key_preview = client_aes_keys[s].hex()[:12] + "..." if has_key else "Yok (Açık İletişim)"
+            aes_type_text = (
+                "Manuel AES-128 (CBC)" if client_aes_types.get(s) else "Kütüphaneli AES-128 (GCM)"
+            ) if m.get("mode") == "2" else "Yok (Açık İletişim)"
             client_list.append({
                 "name": m.get("name", "Bilinmeyen"),
                 "addr": "{}:{}".format(m.get('addr', ('?', '?'))[0], m.get('addr', ('?', '?'))[1]),
                 "mode": MODE_NAMES.get(m.get("mode"), m.get("mode")),
                 "crypto": METHOD_NAMES.get(m.get("crypto"), m.get("crypto")),
+                "aes_type": aes_type_text,
                 "key_preview": key_preview,
                 "connected_at": m.get("connected_at", ""),
                 "packets_in": m.get("packets_in", 0),
@@ -237,11 +247,12 @@ def inspect_and_save_payload(payload_bytes, client_name, raw_incoming_len, was_e
 def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
     with lock:
         sender_key = client_aes_keys.get(sender_sock)
+        sender_is_manual = client_aes_types.get(sender_sock, False)
         raw_len = len(payload)
 
         if sender_key:
             try:
-                sender_aes = AESHandler(sender_key)
+                sender_aes = AESHandler(sender_key, use_manual=sender_is_manual)
                 decrypted_payload = sender_aes.decrypt(payload)
                 was_encrypted = True
             except Exception as e:
@@ -262,8 +273,9 @@ def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
                 target_name = client_meta.get(client, {}).get("name", "Diger Istemci")
                 try:
                     target_key = client_aes_keys.get(client)
+                    target_is_manual = client_aes_types.get(client, False)
                     if sender_key and target_key:
-                        target_aes = AESHandler(target_key)
+                        target_aes = AESHandler(target_key, use_manual=target_is_manual)
                         encrypted_payload = target_aes.encrypt(decrypted_payload)
                         size_header = struct.pack("!I", len(encrypted_payload))
                         send_all(client, size_header + encrypted_payload)
@@ -299,40 +311,29 @@ def handle_client(client_sock, addr):
             raw_name = recv_line(client_sock)
             mode_choice = recv_line(client_sock)
             crypto_choice = recv_line(client_sock)
+            aes_type = recv_line(client_sock)
         except socket.timeout:
             log_event("WARNING", "Istemci baglanti zaman asimi (giris bilgisi bekleniyor)")
             client_sock.close()
             return
 
-        if raw_name is None or mode_choice is None or crypto_choice is None:
+        if raw_name is None or mode_choice is None or crypto_choice is None or aes_type is None:
             client_sock.close()
             return
 
         client_name = raw_name or "Bilinmeyen"
-        elif len(name_data) == 2:
-            client_name = ""
-            mode_choice = name_data[0:1].decode('utf-8').strip()
-            crypto_choice = name_data[1:2].decode('utf-8').strip()
-        else:
-            client_name = name_data.decode('utf-8', errors='replace').strip()
-            mode_data = recv_exact(client_sock, 1)
-            if not mode_data:
-                client_sock.close()
-                return
-            mode_choice = mode_data.decode('utf-8').strip()
-            crypto_data = recv_exact(client_sock, 1)
-            if not crypto_data:
-                client_sock.close()
-                return
-            crypto_choice = crypto_data.decode('utf-8').strip()
 
         client_sock.settimeout(300.0)
 
         # Mod doğrulama
         if mode_choice not in ('1', '2'):
             mode_choice = '2'
-        if crypto_choice not in ('0', '1', '2', '3', '4'):
-            crypto_choice = '1' if mode_choice == '2' else '0'
+        if mode_choice == '2' and crypto_choice not in ('1', '2', '3', '4'):
+            crypto_choice = '1'
+        if mode_choice == '1':
+            crypto_choice = '0'
+        if aes_type not in ('1', '2'):
+            aes_type = '1'
 
         with lock:
             if not raw_name:
@@ -382,8 +383,12 @@ def handle_client(client_sock, addr):
         # Güvenli Mod El Sikisma
         metric_record = None
         if mode_choice == "2":
-            log_event("HANDSHAKE", "{} icin Guvenli El Sikisma basliyor (Yontem: {})".format(
-                client_name, METHOD_NAMES.get(crypto_choice, crypto_choice)))
+            use_manual = (aes_type == "2")
+            aes_label = AES_TYPE_NAMES.get(aes_type, "Kütüphaneli AES-128 (GCM)")
+            with lock:
+                client_aes_types[client_sock] = use_manual
+            log_event("HANDSHAKE", "{} icin Guvenli El Sikisma basliyor (Yontem: {}, {})".format(
+                client_name, METHOD_NAMES.get(crypto_choice, crypto_choice), aes_label))
             start_time = time.perf_counter()
 
             if crypto_choice == '1':
@@ -572,6 +577,8 @@ def handle_client(client_sock, addr):
                 clients.remove(client_sock)
             if client_sock in client_aes_keys:
                 del client_aes_keys[client_sock]
+            if client_sock in client_aes_types:
+                del client_aes_types[client_sock]
             if client_sock in client_meta:
                 del client_meta[client_sock]
             if len(clients) == 0 and len(pending_clients) == 0:
@@ -662,6 +669,7 @@ def stop_tcp_server():
         clients.clear()
         pending_clients.clear()
         client_aes_keys.clear()
+        client_aes_types.clear()
         client_meta.clear()
         active_mode = None
         active_crypto_choice = None

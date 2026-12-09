@@ -29,6 +29,7 @@ from crypto.ecdh_handler import (
 from crypto.rsa_handler import encrypt_aes_key_with_server_public
 from crypto.ml_kem_handler import encapsulate_ml_kem
 from crypto.aes_handler import AESHandler
+from crypto.manuel_aes import ManualAES128, pkcs7_pad
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.config['SECRET_KEY'] = 'client_secret_key_crypto_2026'
@@ -47,6 +48,11 @@ METHOD_NAMES = {
     "3": "ECC (ECDH)",
     "4": "Kyber (ML-KEM-768)",
     "0": "Yok (Guvensiz Mod)"
+}
+
+AES_TYPE_NAMES = {
+    "1": "Kütüphaneli AES-128 (GCM)",
+    "2": "Manuel / Kütüphanesiz AES-128 (CBC)"
 }
 
 # ===== Socket utility =====
@@ -199,6 +205,7 @@ def on_connect():
             "username": "",
             "mode": "2",
             "crypto": "1",
+            "aes_type": "1",
             "metrics": []
         }
     emit('session_ready', {"sid": sid})
@@ -251,9 +258,13 @@ def handle_connect_server(data):
     crypto_choice = str(data.get('crypto', '1')).strip() if mode_choice == '2' else '0'
     if mode_choice == '2' and crypto_choice not in ('1', '2', '3', '4'):
         crypto_choice = '1'
+    aes_type = str(data.get('aes_type', '1')).strip() if mode_choice == '2' else '1'
+    if aes_type not in ('1', '2'):
+        aes_type = '1'
+    use_manual = (aes_type == '2')
 
-    print("[*] Baglanti girisimi: {}:{} | {} | mod={} | kripto={}".format(
-        server_ip, server_port, username, mode_choice, crypto_choice))
+    print("[*] Baglanti girisimi: {}:{} | {} | mod={} | kripto={} | aes={}".format(
+        server_ip, server_port, username, mode_choice, crypto_choice, aes_type))
 
     # TCP baglantisi
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -293,13 +304,12 @@ def handle_connect_server(data):
 
     sock.settimeout(15.0)
 
-    handshake_intro = f"{username}\n{mode_choice}\n{crypto_choice}\n"
-    sock.sendall(handshake_intro.encode('utf-8'))
+    # Handshake: username + mode + crypto + aes_type (4 satirlik protokol)
+    try:
+        handshake_intro = f"{username}\n{mode_choice}\n{crypto_choice}\n{aes_type}\n"
+        sock.sendall(handshake_intro.encode('utf-8'))
 
-    status = recv_exact(sock, 1)
-
-    
-        status = sock.recv(1)
+        status = recv_exact(sock, 1)
         if not status:
             sock.close()
             emit('connection_status', {"connected": False, "error": "Sunucu yanıt vermedi. Lütfen tekrar deneyin."})
@@ -348,12 +358,13 @@ def handle_connect_server(data):
                 sock.sendall(len(encrypted_aes_key).to_bytes(4, byteorder='big'))
                 sock.sendall(encrypted_aes_key)
 
-                aes_handler = AESHandler(aes_key)
+                aes_handler = AESHandler(aes_key, use_manual=use_manual)
                 total_time = (time.perf_counter() - start_time) * 1000
                 packet_size = len(encrypted_aes_key) + 4
 
                 metric_record = {
                     "method": "RSA-2048",
+                    "aes_type": AES_TYPE_NAMES.get(aes_type, "-"),
                     "gen_time_ms": round(gen_time, 4),
                     "enc_proc_ms": round(enc_time, 2),
                     "handshake_time_ms": round(total_time, 2),
@@ -380,9 +391,10 @@ def handle_connect_server(data):
                 total_time = (time.perf_counter() - start_time) * 1000
                 packet_size = len(client_dh_public_bytes) + 4
 
-                aes_handler = AESHandler(aes_key)
+                aes_handler = AESHandler(aes_key, use_manual=use_manual)
                 metric_record = {
                     "method": "Diffie-Hellman 2048",
+                    "aes_type": AES_TYPE_NAMES.get(aes_type, "-"),
                     "gen_time_ms": round(gen_time, 2),
                     "enc_proc_ms": round(deriv_time, 2),
                     "handshake_time_ms": round(total_time, 2),
@@ -409,9 +421,10 @@ def handle_connect_server(data):
                 total_time = (time.perf_counter() - start_time) * 1000
                 packet_size = len(client_ecdh_public_bytes) + 4
 
-                aes_handler = AESHandler(aes_key)
+                aes_handler = AESHandler(aes_key, use_manual=use_manual)
                 metric_record = {
                     "method": "ECC (ECDH)",
+                    "aes_type": AES_TYPE_NAMES.get(aes_type, "-"),
                     "gen_time_ms": round(gen_time, 2),
                     "enc_proc_ms": round(deriv_time, 2),
                     "handshake_time_ms": round(total_time, 2),
@@ -431,12 +444,13 @@ def handle_connect_server(data):
                 sock.sendall(ciphertext)
 
                 aes_key = shared_key[:16]
-                aes_handler = AESHandler(aes_key)
+                aes_handler = AESHandler(aes_key, use_manual=use_manual)
                 total_time = (time.perf_counter() - start_time) * 1000
                 packet_size = len(ciphertext) + 4
 
                 metric_record = {
                     "method": "Kyber (ML-KEM-768)",
+                    "aes_type": AES_TYPE_NAMES.get(aes_type, "-"),
                     "gen_time_ms": round(encap_time, 2),
                     "enc_proc_ms": round(encap_time, 2),
                     "handshake_time_ms": round(total_time, 2),
@@ -471,7 +485,8 @@ def handle_connect_server(data):
             "aes_handler": aes_handler,
             "username": username,
             "mode": mode_choice,
-            "crypto": crypto_choice
+            "crypto": crypto_choice,
+            "aes_type": aes_type
         })
         if metric_record:
             client_sessions[sid]['metrics'].append(metric_record)
@@ -484,6 +499,8 @@ def handle_connect_server(data):
         "username": username,
         "mode_text": "Guvenli Mod (AES-128)" if mode_choice == "2" else "Guvensiz Mod (Sifresiz)",
         "crypto_text": METHOD_NAMES.get(crypto_choice, "-"),
+        "aes_text": AES_TYPE_NAMES.get(aes_type, "-") if mode_choice == "2" else "Yok (Düz Metin)",
+        "use_manual": use_manual if mode_choice == "2" else False,
         "metric": metric_record
     })
 
@@ -574,6 +591,56 @@ def handle_get_metrics():
         session = client_sessions.get(sid, {})
         metrics = session.get('metrics', [])
     emit('metrics_data', {"metrics": metrics})
+
+@socketio.on('compare_aes')
+def handle_compare_aes(data=None):
+    """Manuel AES-128 (CBC) ile kütüphaneli AES (CBC & GCM) çıktısını karşılaştırır."""
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        sample_str = (data or {}).get('text', '').strip() or "KTU Kriptoloji Projesi - AES-128 Test Mesaji"
+        sample_bytes = sample_str.encode('utf-8')
+
+        # Gösterim amacıyla sabit NIST test anahtarı ve IV/Nonce kullanılır (oturum anahtarı açığa çıkarılmaz)
+        demo_key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
+        demo_iv = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
+        demo_nonce = bytes.fromhex("000102030405060708090a0b")
+
+        t0 = time.perf_counter()
+        manual_aes = ManualAES128(demo_key)
+        manual_cbc = manual_aes.encrypt_cbc(sample_bytes, demo_iv)
+        manual_dec = manual_aes.decrypt_cbc(manual_cbc, demo_iv).decode('utf-8', errors='replace')
+        manual_ms = round((time.perf_counter() - t0) * 1000, 3)
+
+        t1 = time.perf_counter()
+        cipher_cbc = Cipher(algorithms.AES(demo_key), modes.CBC(demo_iv))
+        enc = cipher_cbc.encryptor()
+        lib_cbc = enc.update(pkcs7_pad(sample_bytes, 16)) + enc.finalize()
+        lib_cbc_ms = round((time.perf_counter() - t1) * 1000, 3)
+
+        t2 = time.perf_counter()
+        lib_gcm = AESGCM(demo_key).encrypt(demo_nonce, sample_bytes, None)
+        lib_gcm_ms = round((time.perf_counter() - t2) * 1000, 3)
+
+        emit('aes_compare_result', {
+            "ok": True,
+            "input_text": sample_str,
+            "input_bytes": len(sample_bytes),
+            "manual_cbc_hex": manual_cbc.hex(),
+            "manual_cbc_bytes": len(manual_cbc),
+            "manual_ms": manual_ms,
+            "manual_decrypted": manual_dec,
+            "lib_cbc_hex": lib_cbc.hex(),
+            "lib_cbc_bytes": len(lib_cbc),
+            "lib_cbc_ms": lib_cbc_ms,
+            "cbc_match": (manual_cbc == lib_cbc),
+            "lib_gcm_hex": lib_gcm.hex(),
+            "lib_gcm_bytes": len(lib_gcm),
+            "lib_gcm_ms": lib_gcm_ms
+        })
+    except Exception:
+        emit('aes_compare_result', {"ok": False, "error": "AES karşılaştırması çalıştırılamadı."})
 
 def main():
     parser = argparse.ArgumentParser()

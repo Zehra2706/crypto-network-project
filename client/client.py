@@ -122,7 +122,11 @@ def discover_server_ip(timeout=1.5):
 def start_client():
     global aes_handler
 
-    client_name = input("Kullanıcı Adı: ").strip()
+    while True:
+        client_name = input("Kullanıcı Adı: ").strip()
+        if client_name:
+            break
+        print("[-] Kullanıcı adı boş bırakılamaz!")
     while True:
         print("\n--- Çalışma Modu Seçin ---")
         print("1. Güvensiz Mod (Şifresiz)")
@@ -169,28 +173,50 @@ def start_client():
     print("[+] Sunucuya bağlanıldı.")
     
     handshake_intro = f"{client_name}\n{mode_choice}\n{crypto_choice}\n{aes_type}\n"
-    sock.sendall(handshake_intro.encode('utf-8'))
+    try:
+        sock.sendall(handshake_intro.encode('utf-8'))
+        status_byte = recv_exact(sock, 1)
+    except OSError as e:
+        print(f"\n[-] Sunucu ile iletişim kurulamadı: {e}")
+        sock.close()
+        return
 
-    status_byte = sock.recv(1)
+    if not status_byte:
+        print("\n[-] Sunucu bağlantıyı kapattı.")
+        sock.close()
+        return
+
     if status_byte == b'E':
-        error_message = sock.recv(1024).decode('utf-8')
-        print(f"\n{error_message}")
+        try:
+            error_message = sock.recv(1024).decode('utf-8', errors='replace')
+        except OSError:
+            error_message = ""
+        print(f"\n{error_message or '[-] Sunucu bağlantıyı reddetti.'}")
+        sock.close()
+        return
+
+    if status_byte != b'O':
+        print("\n[-] Sunucudan beklenmeyen yanıt alındı.")
         sock.close()
         return
 
     if mode_choice == "2":
         start_time = time.perf_counter()
+        try:
+            if crypto_choice == '1':
+                aes_key = client_rsa_handshake(sock, recv_exact, start_time)
+            elif crypto_choice == '2':
+                aes_key = client_dh_handshake(sock, recv_exact, start_time)
+            elif crypto_choice == '3':
+                aes_key = client_ecdh_handshake(sock, recv_exact, start_time)
+            elif crypto_choice == '4':
+                aes_key = client_ml_kem_handshake(sock, recv_exact, start_time)
 
-        if crypto_choice == '1':
-            aes_key = client_rsa_handshake(sock, recv_exact, start_time)
-        elif crypto_choice == '2':
-            aes_key = client_dh_handshake(sock, recv_exact, start_time)
-        elif crypto_choice == '3':
-            aes_key = client_ecdh_handshake(sock, recv_exact, start_time)
-        elif crypto_choice == '4':
-            aes_key = client_ml_kem_handshake(sock, recv_exact, start_time)
-
-        aes_handler = AESHandler(aes_key, use_manual=(aes_type == "2"))
+            aes_handler = AESHandler(aes_key, use_manual=(aes_type == "2"))
+        except (OSError, ValueError, TypeError) as e:
+            print(f"\n[-] El sıkışma başarısız oldu: {e}")
+            sock.close()
+            return
 
 
     # Dinleme thread'i

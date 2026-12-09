@@ -205,6 +205,11 @@
           <option value="3">ECC (ECDH - P256R1)</option>
           <option value="4">Kyber (ML-KEM-768)</option>
         </select>
+        <label class="form-label" style="margin-top:7px">AES Uygulama Türü</label>
+        <select id="aes-type-select" class="form-select">
+          <option value="1">Kütüphaneli AES-128 (GCM)</option>
+          <option value="2">Manuel / Kütüphanesiz AES-128 (CBC)</option>
+        </select>
       </div>
       <div id="insecure-notice" class="insecure-notice">
         Güvensiz modda veriler <strong>şifrelenmeden</strong> gönderilir.
@@ -224,6 +229,7 @@
       <div class="info-row"><span class="ik">Kullanıcı</span><span class="iv" id="s-user">-</span></div>
       <div class="info-row"><span class="ik">Mod</span><span class="iv" id="s-mode">-</span></div>
       <div class="info-row"><span class="ik">Yöntem</span><span class="iv" id="s-method">-</span></div>
+      <div class="info-row"><span class="ik">AES Türü</span><span class="iv" id="s-aes">-</span></div>
     </div>
 
   </div>
@@ -278,7 +284,7 @@
     </div>
 
     <!-- ÖLÇÜM GEÇMİŞİ -->
-    <div class="rsec" style="flex:1;border-bottom:none;overflow-y:auto">
+    <div class="rsec" style="flex:1;overflow-y:auto">
       <div class="rsec-title">
         <span>Ölçüm Geçmişi</span>
         <button onclick="exportMetrics()" style="background:none;border:1px solid #1e2a3a;color:#64748b;border-radius:3px;padding:1px 7px;font-size:9px;cursor:pointer;font-family:'Inter',sans-serif">CSV</button>
@@ -288,6 +294,18 @@
           <thead><tr><th>Yöntem</th><th>Üretim</th><th>El Sık.</th><th>Paket</th></tr></thead>
           <tbody id="metrics-tbody"><tr><td colspan="4" style="text-align:center;color:#374151;padding:8px">Henüz ölçüm yok</td></tr></tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- MANUEL vs KÜTÜPHANELİ AES KARŞILAŞTIRMA -->
+    <div class="rsec" style="border-bottom:none">
+      <div class="rsec-title">
+        <span>Manuel vs Kütüphaneli AES</span>
+        <button id="btn-compare-aes" onclick="runAesCompare()" style="background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.35);color:#34d399;border-radius:3px;padding:2px 8px;font-size:9px;font-weight:600;cursor:pointer;font-family:'Inter',sans-serif">Karşılaştır</button>
+      </div>
+      <input id="cmp-input" class="form-input" type="text" placeholder="Test metni (opsiyonel)..." style="font-size:10px;padding:5px 7px;margin-bottom:6px">
+      <div id="cmp-result" style="font-size:10px;color:#94a3b8;line-height:1.45">
+        <div style="color:#475569">Pure-Python CBC ile Kütüphane CBC/GCM çıktısını canlı doğrulamak için <strong>Karşılaştır</strong>'a basın.</div>
       </div>
     </div>
 
@@ -337,6 +355,7 @@ function connectToServer() {
   const checkedMode = document.querySelector('input[name="mode"]:checked');
   const mode = checkedMode ? checkedMode.value : '2';
   const crypto = mode === '2' ? document.getElementById('crypto-select').value : '0';
+  const aesType = mode === '2' ? document.getElementById('aes-type-select').value : '1';
 
   document.getElementById('btn-connect').disabled = true;
   document.getElementById('btn-connect').textContent = (mode === '2' && crypto === '2')
@@ -348,7 +367,8 @@ function connectToServer() {
     server_port: port,
     username: username,
     mode: mode,
-    crypto: crypto
+    crypto: crypto,
+    aes_type: aesType
   });
 }
 
@@ -368,7 +388,9 @@ function setConnected(connected, data) {
     document.getElementById('user-badge').style.display = '';
     document.getElementById('hdr-username').textContent = data.username || '';
     document.getElementById('mode-badge').style.display = '';
-    document.getElementById('hdr-mode').textContent = data.mode_text || '';
+    document.getElementById('hdr-mode').textContent = data.aes_text && data.aes_text !== 'Yok (Düz Metin)'
+      ? `${data.mode_text} • ${data.aes_text}`
+      : (data.mode_text || '');
 
     document.getElementById('btn-connect').style.display = 'none';
     document.getElementById('btn-disconnect').style.display = '';
@@ -376,12 +398,15 @@ function setConnected(connected, data) {
     ['server-ip','server-port','username'].forEach(id => document.getElementById(id).disabled = true);
     document.querySelectorAll('input[name="mode"]').forEach(r => r.disabled = true);
     document.getElementById('crypto-select').disabled = true;
+    document.getElementById('aes-type-select').disabled = true;
 
     document.getElementById('s-status').textContent = 'Bağlı';
     document.getElementById('s-status').className = 'iv green';
     document.getElementById('s-user').textContent = data.username || '-';
     document.getElementById('s-mode').textContent = data.mode_text || '-';
     document.getElementById('s-method').textContent = data.crypto_text || '-';
+    document.getElementById('s-aes').textContent = data.aes_text || '-';
+    document.getElementById('s-aes').className = 'iv' + (data.use_manual ? ' yellow' : (data.aes_text && data.aes_text !== 'Yok (Düz Metin)' ? ' green' : ''));
 
     document.getElementById('chat-input').disabled = false;
     document.getElementById('chat-input').placeholder = 'Mesajınızı yazın...';
@@ -413,12 +438,15 @@ function setConnected(connected, data) {
     ['server-ip','server-port','username'].forEach(id => document.getElementById(id).disabled = false);
     document.querySelectorAll('input[name="mode"]').forEach(r => r.disabled = false);
     document.getElementById('crypto-select').disabled = false;
+    document.getElementById('aes-type-select').disabled = false;
 
     document.getElementById('s-status').textContent = 'Bağlı Değil';
     document.getElementById('s-status').className = 'iv';
     document.getElementById('s-user').textContent = '-';
     document.getElementById('s-mode').textContent = '-';
     document.getElementById('s-method').textContent = '-';
+    document.getElementById('s-aes').textContent = '-';
+    document.getElementById('s-aes').className = 'iv';
 
     document.getElementById('chat-input').disabled = true;
     document.getElementById('chat-input').placeholder = 'Önce sol panelden bağlanın...';
@@ -658,6 +686,45 @@ socket.on('new_message', (data) => { addMessage(data); });
 socket.on('new_file', (data) => { addFileMessage(data); });
 
 socket.on('error_message', (data) => { showError(data.error || 'Bir hata oluştu.'); });
+
+function runAesCompare() {
+  const txt = document.getElementById('cmp-input').value.trim();
+  const btn = document.getElementById('btn-compare-aes');
+  btn.disabled = true;
+  btn.textContent = '...';
+  socket.emit('compare_aes', { text: txt });
+}
+
+socket.on('aes_compare_result', (r) => {
+  const btn = document.getElementById('btn-compare-aes');
+  btn.disabled = false;
+  btn.textContent = 'Karşılaştır';
+  const box = document.getElementById('cmp-result');
+  if (!r || !r.ok) {
+    box.innerHTML = `<div style="color:#f87171">${escHtml((r && r.error) || 'Hata oluştu.')}</div>`;
+    return;
+  }
+  const badge = r.cbc_match
+    ? '<span style="background:rgba(16,185,129,0.15);color:#34d399;padding:1px 6px;border-radius:3px;font-weight:700">CBC BİREBİR AYNI</span>'
+    : '<span style="background:rgba(239,68,68,0.15);color:#f87171;padding:1px 6px;border-radius:3px;font-weight:700">FARKLI</span>';
+  box.innerHTML = `
+    <div style="margin-bottom:5px;display:flex;justify-content:space-between;align-items:center">
+      <span>Girdi: <strong>${r.input_bytes} B</strong></span>${badge}
+    </div>
+    <div style="background:#0a0d14;border:1px solid #1e2a3a;border-radius:4px;padding:6px;margin-bottom:4px">
+      <div style="color:#fbbf24;font-weight:600">Manuel CBC (${r.manual_cbc_bytes} B • ${r.manual_ms} ms)</div>
+      <div style="font-family:monospace;font-size:9px;word-break:break-all;color:#cbd5e1">${escHtml(r.manual_cbc_hex.slice(0, 48))}...</div>
+    </div>
+    <div style="background:#0a0d14;border:1px solid #1e2a3a;border-radius:4px;padding:6px;margin-bottom:4px">
+      <div style="color:#60a5fa;font-weight:600">Kütüphane CBC (${r.lib_cbc_bytes} B • ${r.lib_cbc_ms} ms)</div>
+      <div style="font-family:monospace;font-size:9px;word-break:break-all;color:#cbd5e1">${escHtml(r.lib_cbc_hex.slice(0, 48))}...</div>
+    </div>
+    <div style="background:#0a0d14;border:1px solid #1e2a3a;border-radius:4px;padding:6px">
+      <div style="color:#34d399;font-weight:600">Kütüphane GCM (${r.lib_gcm_bytes} B • ${r.lib_gcm_ms} ms)</div>
+      <div style="font-family:monospace;font-size:9px;word-break:break-all;color:#cbd5e1">${escHtml(r.lib_gcm_hex.slice(0, 48))}...</div>
+    </div>
+  `;
+});
 </script>
 </body>
 </html>

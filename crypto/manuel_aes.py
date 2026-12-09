@@ -1,6 +1,4 @@
 import os
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 # NIST FIPS 197 Standart S-Box Tablosu (256 byte)
 S_BOX = [
@@ -229,6 +227,9 @@ class ManualAES128:
 
 def compare_manual_and_library():
     """Raporun 5. Bölümü için manuel AES ile kütüphaneli AES çıktısını karşılaştırır."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
     iv = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
     nonce = bytes.fromhex("000102030405060708090a0b")  # GCM için 12 bayt

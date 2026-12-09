@@ -442,6 +442,7 @@ function updateClients(clients) {
       <div class="client-row"><span>Adres</span><span>${escHtml(c.addr)}</span></div>
       <div class="client-row"><span>Mod</span><span>${escHtml(c.mode)}</span></div>
       <div class="client-row"><span>Yöntem</span><span>${escHtml(c.crypto)}</span></div>
+      <div class="client-row"><span>AES Türü</span><span>${escHtml(c.aes_type || '-')}</span></div>
       <div class="client-row"><span>AES Anahtarı</span><span style="font-family:monospace;font-size:9px">${escHtml(c.key_preview)}</span></div>
       <div class="client-row"><span>Bağlandı</span><span>${escHtml(c.connected_at)}</span></div>
       <div class="client-row"><span>Alınan Pkt</span><span>${c.packets_in}</span></div>
