@@ -16,11 +16,13 @@ from crypto.rsa_handler import server_rsa_handshake
 from crypto.ml_kem_handler import server_ml_kem_handshake
 from crypto.aes_handler import AESHandler
 
+
 HOST = "0.0.0.0"
 PORT = 12345
 
 clients = []
 client_aes_keys = {}
+client_aes_types = {}
 lock = threading.Lock()
 
 DISCOVERY_PORT = 12346  # TCP portundan farklı bir UDP portu
@@ -100,11 +102,12 @@ def inspect_and_save_payload(payload_bytes: bytes, client_name: str):
 def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
     with lock:
         sender_key = client_aes_keys.get(sender_sock)
+        sender_is_manual = client_aes_types.get(sender_sock, False)
 
         # Gönderici şifreli moddaysa veriyi çöz güvensiz moddaysa veri zaten açıktır
         if sender_key:
             try:
-                sender_aes = AESHandler(sender_key)
+                sender_aes = AESHandler(sender_key, use_manual=sender_is_manual)
                 decrypted_payload = sender_aes.decrypt(payload)
             except Exception as e:
                 print(f"[-] Şifre çözme hatası: {e}")
@@ -112,6 +115,7 @@ def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
         else:
             decrypted_payload = payload
 
+        
         # Sunucu tarafında içeriği oku ve dosyaysa kaydet (Her iki mod için çalışır)
         inspect_and_save_payload(decrypted_payload, client_name)
 
@@ -120,8 +124,9 @@ def forward_data(sender_sock, payload, client_name="Bilinmeyen"):
             if client != sender_sock:
                 try:
                     target_key = client_aes_keys.get(client)
+                    target_is_manual = client_aes_types.get(client, False)
                     if sender_key and target_key:
-                        target_aes = AESHandler(target_key)
+                        target_aes = AESHandler(target_key, use_manual=target_is_manual)
                         encrypted_payload = target_aes.encrypt(decrypted_payload)
                         size_header = struct.pack("!I", len(encrypted_payload))
                         send_all(client, size_header + encrypted_payload)
@@ -143,11 +148,12 @@ def handle_client(client_sock, addr):
         client_name = recv_line(client_sock)
         mode_choice = recv_line(client_sock)
         crypto_choice = recv_line(client_sock)
+        aes_type = recv_line(client_sock)
 
-        if not client_name or not mode_choice or not crypto_choice:
+        if not client_name or not mode_choice or not crypto_choice or not aes_type:
             return
 
-        if mode_choice not in ("1", "2") or (mode_choice == "2" and crypto_choice not in ("1", "2", "3", "4")):
+        if mode_choice not in ("1", "2") or (mode_choice == "2" and (crypto_choice not in ("1", "2", "3", "4") or aes_type not in ("1", "2"))):
             client_sock.sendall(b'E')
             client_sock.sendall("[-] Hata: Geçersiz mod veya şifreleme seçimi.".encode('utf-8'))
             return
@@ -176,7 +182,9 @@ def handle_client(client_sock, addr):
 
         # Güvenli Mod
         if mode_choice == "2":
-            print(f"[+] {client_name} bağlandı. Mod: Güvenli Mod, Yöntem: {crypto_choice}")
+            use_manual = (aes_type == "2")
+            aes_label = "Manuel AES (CBC)" if use_manual else "Kütüphaneli AES (GCM)"
+            print(f"[+] {client_name} bağlandı. Mod: Güvenli Mod, Yöntem: {crypto_choice}, AES: {aes_label}")
             start_time = time.perf_counter()
 
             if crypto_choice == '1':
@@ -190,6 +198,8 @@ def handle_client(client_sock, addr):
 
             with lock:
                 client_aes_keys[client_sock] = aes_key
+                client_aes_types[client_sock] = use_manual
+
         else:
             print(f"[+] {client_name} bağlandı. Mod: Güvensiz Mod (Şifrelemesiz)")
 
@@ -218,6 +228,8 @@ def handle_client(client_sock, addr):
                 clients.remove(client_sock)
             if client_sock in client_aes_keys:
                 del client_aes_keys[client_sock]
+            if client_sock in client_aes_types:
+                del client_aes_types[client_sock]    
             if counted_in_limit:
                 active_connections -= 1
             if active_connections == 0:
@@ -225,6 +237,7 @@ def handle_client(client_sock, addr):
                 active_crypto_choice = None
         client_sock.close()
 
+    
 # Sunucuyu başlatır ve gelen istemci bağlantılarını dinler.
 def start_server():
     threading.Thread(target=udp_discovery_listener, daemon=True).start()

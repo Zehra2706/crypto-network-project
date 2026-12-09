@@ -38,6 +38,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
 TCP_HOST = "0.0.0.0"
 TCP_PORT = 12345
+DISCOVERY_PORT = 12346
 WEB_PORT = 5000
 
 SERVER_STORAGE_DIR = os.path.join(os.path.dirname(__file__), "server_received")
@@ -57,6 +58,7 @@ active_mode = None
 active_crypto_choice = None
 server_running = True
 tcp_active = False
+udp_listener_started = False
 tcp_server_sock = None
 
 METHOD_NAMES = {
@@ -149,6 +151,17 @@ def recv_exact(sock, num_bytes):
             return None
         data.extend(packet)
     return bytes(data)
+
+def recv_line(sock, max_len=4096):
+    data = bytearray()
+    while len(data) < max_len:
+        ch = sock.recv(1)
+        if not ch:
+            return None
+        if ch == b'\n':
+            return data.decode('utf-8', errors='replace').strip()
+        data.extend(ch)
+    raise ValueError("Satir uzunlugu siniri asildi.")
 
 def recv_frame(sock):
     size_data = recv_exact(sock, 4)
@@ -281,59 +294,21 @@ def handle_client(client_sock, addr):
 
     client_name = "Bilinmeyen"
     try:
-        # İstemci adını oku (recv(1024)) - client.py bunu tek seferde gönderir
-        client_sock.settimeout(5.0)
-        
-        name_data = b""
-        try:
-            name_data = client_sock.recv(1024)
-        except socket.timeout:
-            log_event("WARNING", "Istemci baglanti zaman asimi (isim bekleniyor)")
-            client_sock.close()
-            return
-
         client_sock.settimeout(10.0)
-
-        if not name_data:
+        try:
+            raw_name = recv_line(client_sock)
+            mode_choice = recv_line(client_sock)
+            crypto_choice = recv_line(client_sock)
+        except socket.timeout:
+            log_event("WARNING", "Istemci baglanti zaman asimi (giris bilgisi bekleniyor)")
             client_sock.close()
             return
 
-        # client.py: sendall(username), sleep(0.05), sendall(mode), sleep(0.05), sendall(crypto)
-        # Kullanıcı adı sonu [1-2][0-4] ile bitiyorsa devamındaki mode+crypto baytlarını yakalamak için kısa bekleme
-        if len(name_data) >= 2 and name_data[-1:] in (b'0', b'1', b'2', b'3', b'4') and name_data[-2:-1] in (b'1', b'2'):
-            client_sock.settimeout(0.25)
-            try:
-                while True:
-                    extra = client_sock.recv(1024)
-                    if not extra:
-                        break
-                    name_data += extra
-            except socket.timeout:
-                pass
-            client_sock.settimeout(10.0)
+        if raw_name is None or mode_choice is None or crypto_choice is None:
+            client_sock.close()
+            return
 
-        # Veri bazen birleşik gelir. Son 2 byte mode+crypto olabilir.
-        # Güvenli parse: son byte crypto (0-4), önceki byte mode (1-2), geri kalanı username
-        if len(name_data) >= 3:
-            last_byte = name_data[-1:]
-            second_last = name_data[-2:-1]
-            if last_byte in (b'0', b'1', b'2', b'3', b'4') and second_last in (b'1', b'2'):
-                client_name = name_data[:-2].decode('utf-8', errors='replace').strip()
-                mode_choice = second_last.decode('utf-8').strip()
-                crypto_choice = last_byte.decode('utf-8').strip()
-            else:
-                # Ayrı ayrı gelmiş, sadece isim var
-                client_name = name_data.decode('utf-8', errors='replace').strip()
-                mode_data = recv_exact(client_sock, 1)
-                if not mode_data:
-                    client_sock.close()
-                    return
-                mode_choice = mode_data.decode('utf-8').strip()
-                crypto_data = recv_exact(client_sock, 1)
-                if not crypto_data:
-                    client_sock.close()
-                    return
-                crypto_choice = crypto_data.decode('utf-8').strip()
+        client_name = raw_name or "Bilinmeyen"
         elif len(name_data) == 2:
             client_name = ""
             mode_choice = name_data[0:1].decode('utf-8').strip()
@@ -360,7 +335,7 @@ def handle_client(client_sock, addr):
             crypto_choice = '1' if mode_choice == '2' else '0'
 
         with lock:
-            if not client_name:
+            if not raw_name:
                 error_msg = "Lütfen geçerli bir kullanıcı adı girin."
                 client_sock.sendall(b'E' + error_msg.encode('utf-8'))
                 time.sleep(0.05)
@@ -623,8 +598,25 @@ def tcp_server_worker():
             break
     tcp_active = False
 
+def udp_discovery_listener():
+    try:
+        udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        udp_sock.bind(("", DISCOVERY_PORT))
+    except Exception as e:
+        print("[!] UDP kesif dinleyicisi baslatilamadi:", e)
+        return
+
+    while server_running:
+        try:
+            data, addr = udp_sock.recvfrom(1024)
+            if tcp_active and data == b"DISCOVER_CRYPTO_SERVER":
+                udp_sock.sendto(b"CRYPTO_SERVER_HERE", addr)
+        except Exception:
+            pass
+
 def start_tcp_server(port=12345):
-    global tcp_active, tcp_server_sock, TCP_PORT
+    global tcp_active, tcp_server_sock, TCP_PORT, udp_listener_started
     if tcp_active:
         return True, "Sunucu zaten calisiyor."
     try:
@@ -634,6 +626,10 @@ def start_tcp_server(port=12345):
         tcp_server_sock.bind((TCP_HOST, TCP_PORT))
         tcp_server_sock.listen(5)
         tcp_active = True
+        with lock:
+            if not udp_listener_started:
+                udp_listener_started = True
+                threading.Thread(target=udp_discovery_listener, daemon=True).start()
         log_event("SYSTEM", "TCP Sunucusu {} portunda baslatildi (ACIK).".format(TCP_PORT))
         print("[*] Sunucu TCP soketi {} portunda aktif...".format(TCP_PORT))
         threading.Thread(target=tcp_server_worker, daemon=True).start()

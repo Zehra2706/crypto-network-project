@@ -237,7 +237,7 @@ def handle_connect_server(data):
         })
         return
 
-    username = str(data.get('username', '')).strip()
+    username = str(data.get('username', '')).replace('\r', '').replace('\n', ' ').strip()
     if not username:
         emit('connection_status', {
             "connected": False,
@@ -249,6 +249,8 @@ def handle_connect_server(data):
     if mode_choice not in ('1', '2'):
         mode_choice = '2'
     crypto_choice = str(data.get('crypto', '1')).strip() if mode_choice == '2' else '0'
+    if mode_choice == '2' and crypto_choice not in ('1', '2', '3', '4'):
+        crypto_choice = '1'
 
     print("[*] Baglanti girisimi: {}:{} | {} | mod={} | kripto={}".format(
         server_ip, server_port, username, mode_choice, crypto_choice))
@@ -291,14 +293,12 @@ def handle_connect_server(data):
 
     sock.settimeout(15.0)
 
-    # Handshake: username + mode + crypto (orijinal client.py protokolü ile birebir)
-    try:
-        sock.sendall(username.encode('utf-8'))
-        time.sleep(0.05)
-        sock.sendall(mode_choice.encode('utf-8'))
-        time.sleep(0.05)
-        sock.sendall(crypto_choice.encode('utf-8'))
+    handshake_intro = f"{username}\n{mode_choice}\n{crypto_choice}\n"
+    sock.sendall(handshake_intro.encode('utf-8'))
 
+    status = recv_exact(sock, 1)
+
+    
         status = sock.recv(1)
         if not status:
             sock.close()

@@ -95,23 +95,29 @@ def receive_messages(sock):
             print(f"\n[-] Bağlantı sonlandı: {e}")
             break
 
+
 DISCOVERY_PORT = 12346
 
-def discover_server_ip(timeout=3.0):
+def discover_server_ip(timeout=1.5):
     udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     udp_sock.settimeout(timeout)
     try:
-        udp_sock.sendto(b"DISCOVER_CRYPTO_SERVER", ("255.255.255.255", DISCOVERY_PORT))
-        data, addr = udp_sock.recvfrom(1024)
-        if data == b"CRYPTO_SERVER_HERE":
-            print(f"[+] Sunucu ağda otomatik bulundu: {addr[0]}")
-            return addr[0]
-    except socket.timeout:
-        print("[!] Ağda sunucu bulunamadı, yerel adrese (127.0.0.1) bağlanılıyor...")
+        # Tek paket kaybına karşı 3 kez deneme yap
+        for _ in range(3):
+            try:
+                udp_sock.sendto(b"DISCOVER_CRYPTO_SERVER", ("255.255.255.255", DISCOVERY_PORT))
+                data, addr = udp_sock.recvfrom(1024)
+                if data == b"CRYPTO_SERVER_HERE":
+                    print(f"[+] Sunucu ağda otomatik bulundu: {addr[0]}")
+                    return addr[0]
+            except socket.timeout:
+                continue
+
+        manual_ip = input("[!] Otomatik bulunamadı. Sunucu IP adresini girin (Yerel için Enter): ").strip()
+        return manual_ip if manual_ip else "127.0.0.1"
     finally:
         udp_sock.close()
-    return "127.0.0.1"
 
 def start_client():
     global aes_handler
@@ -126,7 +132,9 @@ def start_client():
             break
         print("[-] Geçersiz seçim! Lütfen 1 veya 2 girin.")
 
+
     crypto_choice = "0"
+    aes_type = "1"  # 1: Kütüphaneli (GCM), 2: Manuel (CBC)
     if mode_choice == "2":
         while True:
             print("\n--- Şifreleme Yöntemi Seçin ---")
@@ -138,6 +146,15 @@ def start_client():
             if crypto_choice in ("1", "2", "3", "4"):
                 break
             print("[-] Geçersiz seçim! Lütfen 1 ile 4 arasında bir sayı girin.")
+
+        while True:
+            print("\n--- AES Uygulama Türü Seçin ---")
+            print("1. Kütüphaneli AES-128 (GCM)")
+            print("2. Manuel / Kütüphanesiz AES-128 (CBC)")
+            aes_type = input("Seçiminiz (1/2): ").strip()
+            if aes_type in ("1", "2"):
+                break
+            print("[-] Geçersiz seçim! Lütfen 1 veya 2 girin.")    
 
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -151,7 +168,7 @@ def start_client():
 
     print("[+] Sunucuya bağlanıldı.")
     
-    handshake_intro = f"{client_name}\n{mode_choice}\n{crypto_choice}\n"
+    handshake_intro = f"{client_name}\n{mode_choice}\n{crypto_choice}\n{aes_type}\n"
     sock.sendall(handshake_intro.encode('utf-8'))
 
     status_byte = sock.recv(1)
@@ -173,7 +190,7 @@ def start_client():
         elif crypto_choice == '4':
             aes_key = client_ml_kem_handshake(sock, recv_exact, start_time)
 
-        aes_handler = AESHandler(aes_key)
+        aes_handler = AESHandler(aes_key, use_manual=(aes_type == "2"))
 
 
     # Dinleme thread'i

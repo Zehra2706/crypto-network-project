@@ -6,8 +6,14 @@ import time
 def client_ml_kem_handshake(sock, recv_exact, start_time):
     print("[*] Sunucudan ML-KEM-768 Public Key bekleniyor...")
     server_pub_size_data = recv_exact(sock, 4)
+    if not server_pub_size_data:
+        raise ConnectionError("Sunucu bağlantısı kesildi (ML-KEM public key boyutu alınamadı).")
     server_pub_size = int.from_bytes(server_pub_size_data, byteorder='big')
+    if server_pub_size <= 0 or server_pub_size > 10 * 1024 * 1024:
+        raise ValueError("Geçersiz ML-KEM public key boyutu.")
     server_ml_kem_pub = recv_exact(sock, server_pub_size)
+    if not server_ml_kem_pub:
+        raise ConnectionError("Sunucu bağlantısı kesildi (ML-KEM public key alınamadı).")
 
     encap_start = time.perf_counter()
     ciphertext, shared_key = encapsulate_ml_kem(server_ml_kem_pub)
@@ -38,8 +44,14 @@ def server_ml_kem_handshake(client_sock, recv_exact, start_time):
     client_sock.sendall(server_ml_kem_pub)
     
     cipher_size_data = recv_exact(client_sock, 4)
+    if not cipher_size_data:
+        raise ConnectionError("İstemci bağlantısı kesildi (ML-KEM ciphertext boyutu alınamadı).")
     cipher_size = int.from_bytes(cipher_size_data, byteorder='big')
+    if cipher_size <= 0 or cipher_size > 10 * 1024 * 1024:
+        raise ValueError("Geçersiz ML-KEM ciphertext boyutu.")
     ciphertext = recv_exact(client_sock, cipher_size)
+    if not ciphertext:
+        raise ConnectionError("İstemci bağlantısı kesildi (ML-KEM ciphertext alınamadı).")
     
     dec_start = time.perf_counter()
     aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]  # AES-128

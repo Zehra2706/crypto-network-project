@@ -8,8 +8,14 @@ import time
 def client_rsa_handshake(sock, recv_exact, start_time):
     print("[*] Sunucudan RSA Public Key bekleniyor...")
     pub_key_size_data = recv_exact(sock, 4)
+    if not pub_key_size_data:
+        raise ConnectionError("Sunucu bağlantısı kesildi (RSA public key boyutu alınamadı).")
     pub_key_size = int.from_bytes(pub_key_size_data, byteorder='big')
+    if pub_key_size <= 0 or pub_key_size > 10 * 1024 * 1024:
+        raise ValueError("Geçersiz RSA public key boyutu.")
     pem_public_key = recv_exact(sock, pub_key_size)
+    if not pem_public_key:
+        raise ConnectionError("Sunucu bağlantısı kesildi (RSA public key alınamadı).")
     
     gen_start = time.perf_counter()
     aes_key = os.urandom(16)  # Doküman gereği AES-128
@@ -45,9 +51,14 @@ def server_rsa_handshake(client_sock, recv_exact, start_time):
     client_sock.sendall(pem_public_key)
     
     size_data = recv_exact(client_sock, 4)
+    if not size_data:
+        raise ConnectionError("İstemci bağlantısı kesildi (AES anahtar boyutu alınamadı).")
     aes_key_size = int.from_bytes(size_data, byteorder='big')
+    if aes_key_size <= 0 or aes_key_size > 10 * 1024 * 1024:
+        raise ValueError("Geçersiz şifreli AES anahtarı boyutu.")
     encrypted_aes_key = recv_exact(client_sock, aes_key_size)
-    
+    if not encrypted_aes_key:
+        raise ConnectionError("İstemci bağlantısı kesildi (şifreli AES anahtarı alınamadı).")
     dec_start = time.perf_counter()
     aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]  # AES-128
     dec_time = (time.perf_counter() - dec_start) * 1000

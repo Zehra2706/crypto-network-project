@@ -218,5 +218,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-"server/server_received/" 
-"alinan_*" 
+server/server_received/
+server_ui/server_received/
+client_ui/downloads/
+alinan_*

@@ -7,8 +7,14 @@ import time
 def client_ecdh_handshake(sock, recv_exact, start_time):
     print("[*] Sunucudan ECDH Public Key bekleniyor...")
     server_pub_size_data = recv_exact(sock, 4)
+    if not server_pub_size_data:
+        raise ConnectionError("Sunucu bağlantısı kesildi (ECDH public key boyutu alınamadı).")
     server_pub_size = int.from_bytes(server_pub_size_data, byteorder='big')
+    if server_pub_size <= 0 or server_pub_size > 10 * 1024 * 1024:
+        raise ValueError("Geçersiz ECDH public key boyutu.")
     server_ecdh_public_pem = recv_exact(sock, server_pub_size)
+    if not server_ecdh_public_pem:
+        raise ConnectionError("Sunucu bağlantısı kesildi (ECDH public key alınamadı).")
     
     server_ecdh_public_key = load_peer_ecdh_public_key(server_ecdh_public_pem)
 
@@ -46,8 +52,14 @@ def server_ecdh_handshake(client_sock, recv_exact, start_time):
     client_sock.sendall(server_ecdh_public_bytes)
 
     client_pub_size_data = recv_exact(client_sock, 4)
+    if not client_pub_size_data:
+        raise ConnectionError("İstemci bağlantısı kesildi (ECDH public key boyutu alınamadı).")
     client_pub_size = int.from_bytes(client_pub_size_data, byteorder='big')
+    if client_pub_size <= 0 or client_pub_size > 10 * 1024 * 1024:
+        raise ValueError("Geçersiz ECDH public key boyutu.")
     client_ecdh_public_pem = recv_exact(client_sock, client_pub_size)
+    if not client_ecdh_public_pem:
+        raise ConnectionError("İstemci bağlantısı kesildi (ECDH public key alınamadı).")
 
     deriv_start = time.perf_counter()
     client_ecdh_public_key = load_peer_ecdh_public_key(client_ecdh_public_pem)
