@@ -29,10 +29,10 @@ from crypto.ecdh_handler import (
 from crypto.rsa_handler import encrypt_aes_key_with_server_public
 from crypto.ml_kem_handler import encapsulate_ml_kem
 from crypto.aes_handler import AESHandler
-from crypto.manuel_aes import ManualAES128, pkcs7_pad
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.config['SECRET_KEY'] = 'client_secret_key_crypto_2026'
+app.config['TEMPLATES_AUTO_RELOAD'] = True
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading', max_http_buffer_size=50*1024*1024, ping_timeout=180, ping_interval=25)
 
 DOWNLOADS_DIR = os.path.join(os.path.dirname(__file__), "downloads")
@@ -591,56 +591,6 @@ def handle_get_metrics():
         session = client_sessions.get(sid, {})
         metrics = session.get('metrics', [])
     emit('metrics_data', {"metrics": metrics})
-
-@socketio.on('compare_aes')
-def handle_compare_aes(data=None):
-    """Manuel AES-128 (CBC) ile kütüphaneli AES (CBC & GCM) çıktısını karşılaştırır."""
-    try:
-        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        sample_str = (data or {}).get('text', '').strip() or "KTU Kriptoloji Projesi - AES-128 Test Mesaji"
-        sample_bytes = sample_str.encode('utf-8')
-
-        # Gösterim amacıyla sabit NIST test anahtarı ve IV/Nonce kullanılır (oturum anahtarı açığa çıkarılmaz)
-        demo_key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
-        demo_iv = bytes.fromhex("000102030405060708090a0b0c0d0e0f")
-        demo_nonce = bytes.fromhex("000102030405060708090a0b")
-
-        t0 = time.perf_counter()
-        manual_aes = ManualAES128(demo_key)
-        manual_cbc = manual_aes.encrypt_cbc(sample_bytes, demo_iv)
-        manual_dec = manual_aes.decrypt_cbc(manual_cbc, demo_iv).decode('utf-8', errors='replace')
-        manual_ms = round((time.perf_counter() - t0) * 1000, 3)
-
-        t1 = time.perf_counter()
-        cipher_cbc = Cipher(algorithms.AES(demo_key), modes.CBC(demo_iv))
-        enc = cipher_cbc.encryptor()
-        lib_cbc = enc.update(pkcs7_pad(sample_bytes, 16)) + enc.finalize()
-        lib_cbc_ms = round((time.perf_counter() - t1) * 1000, 3)
-
-        t2 = time.perf_counter()
-        lib_gcm = AESGCM(demo_key).encrypt(demo_nonce, sample_bytes, None)
-        lib_gcm_ms = round((time.perf_counter() - t2) * 1000, 3)
-
-        emit('aes_compare_result', {
-            "ok": True,
-            "input_text": sample_str,
-            "input_bytes": len(sample_bytes),
-            "manual_cbc_hex": manual_cbc.hex(),
-            "manual_cbc_bytes": len(manual_cbc),
-            "manual_ms": manual_ms,
-            "manual_decrypted": manual_dec,
-            "lib_cbc_hex": lib_cbc.hex(),
-            "lib_cbc_bytes": len(lib_cbc),
-            "lib_cbc_ms": lib_cbc_ms,
-            "cbc_match": (manual_cbc == lib_cbc),
-            "lib_gcm_hex": lib_gcm.hex(),
-            "lib_gcm_bytes": len(lib_gcm),
-            "lib_gcm_ms": lib_gcm_ms
-        })
-    except Exception:
-        emit('aes_compare_result', {"ok": False, "error": "AES karşılaştırması çalıştırılamadı."})
 
 def main():
     parser = argparse.ArgumentParser()
