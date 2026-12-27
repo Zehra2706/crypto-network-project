@@ -18,7 +18,7 @@ def client_rsa_handshake(sock, recv_exact, start_time):
         raise ConnectionError("Sunucu bağlantısı kesildi (RSA public key alınamadı).")
     
     gen_start = time.perf_counter()
-    aes_key = os.urandom(16)  # Doküman gereği AES-128
+    aes_key = os.urandom(16)
     gen_time = (time.perf_counter() - gen_start) * 1000
 
     enc_start = time.perf_counter()
@@ -72,27 +72,27 @@ def server_rsa_handshake(client_sock, recv_exact, start_time):
 
     return aes_key
 
-# Sunucu tarafı için RSA-2048 anahtar çifti (Private Key + Public Key) üretir.
+# Sunucu tarafı için RSA-2048 anahtar çifti üretir.
 def generate_rsa_keys():
     private_key = rsa.generate_private_key(
-        public_exponent=65537,  # Standart RSA açık üs değeri
-        key_size=2048  # 2048-bit anahtar uzunluğu
+        public_exponent=65537,
+        key_size=2048
     )
-    public_key = private_key.public_key()  # Özel anahtardan eşleşen açık anahtarı çıkarır
+    public_key = private_key.public_key()
     return private_key, public_key
 
-# İstemciye ağ üzerinden göndermek için Public Key'i PEM bayt formatına çevirir.
+# İstemciye göndermek için Public Key'i PEM formatına çevirir.
 def get_public_key_pem(public_key):
     return public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo
     )
 
-# İstemciden gelen kilitli AES anahtarını sadece sunucuda bulunan RSA Private Key ile çözer.
+# İstemciden gelen şifreli AES anahtarını sunucunun Private Key'i ile çözer.
 def decrypt_aes_key(private_key, encrypted_aes_key):
     aes_key = private_key.decrypt(
         encrypted_aes_key,
-        padding.OAEP(  # Güvenli RSA-OAEP (SHA-256) dolgulama şeması ile kilidi açar
+        padding.OAEP(
             mgf=padding.MGF1(algorithm=hashes.SHA256()),
             algorithm=hashes.SHA256(),
             label=None
@@ -100,18 +100,16 @@ def decrypt_aes_key(private_key, encrypted_aes_key):
     )
     return aes_key
 
-# İstemci tarafı için: Rastgele ürettiği 16 baytlık AES anahtarını sunucudan gelen RSA Public Key ile şifreler (kilitler).
+# İstemci tarafı için AES anahtarını sunucunun Public Key'i ile şifreler.
 def encrypt_aes_key_with_server_public(pem_public_key_data, aes_key):
-    public_key = serialization.load_pem_public_key(pem_public_key_data)  # Gelen PEM baytlarını Public Key nesnesine yükler
+    public_key = serialization.load_pem_public_key(pem_public_key_data)
     
     encrypted_aes_key = public_key.encrypt(
         aes_key,
-        padding.OAEP(  # Sunucuyla aynı RSA-OAEP (SHA-256) şemasını kullanarak AES şifresini kilitler (256 bayt çıkar)
+        padding.OAEP(
             mgf=padding.MGF1(algorithm=hashes.SHA256()),
             algorithm=hashes.SHA256(),
             label=None
         )
     )
     return encrypted_aes_key
-
-

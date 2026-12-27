@@ -67,7 +67,7 @@ def recv_exact(sock, num_bytes):
         data.extend(packet)
     return bytes(data)
 
-# Sunucudan gelen veriyi satır satır okur ve satır sonuna kadar olan kısmı döndürür.
+# Gelen veriyi satır satır okur ve satır sonuna kadar olan kısmı döndürür.
 def recv_line(sock):
     data = bytearray()
     while True:
