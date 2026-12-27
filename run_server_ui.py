@@ -9,9 +9,9 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from server_ui.server_app import run_server_ui
-
+#tek seferligine tarayicida adresi acar
 def open_browser():
-    time.sleep(1.2)
+    time.sleep(1.2)#1.2 saniye bekle
     try:
         webbrowser.open("http://localhost:5000")
     except Exception:
@@ -24,4 +24,5 @@ if __name__ == '__main__':
         pass
 
     threading.Thread(target=open_browser, daemon=True).start()
-    run_server_ui()
+    #thread sayesinde tarayici acilirken server calismaya devam eder
+    run_server_ui()#kapanana kadar dinlemeye alsin diye

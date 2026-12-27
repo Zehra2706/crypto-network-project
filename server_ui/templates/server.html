@@ -11,10 +11,9 @@
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Inter',sans-serif;background:#0a0d14;color:#e2e8f0;min-height:100vh;overflow:hidden}
 
-  /* TOP BAR */
+  /* Üst çubuk */
   .topbar{background:linear-gradient(135deg,#0f1623 0%,#161d2e 100%);border-bottom:1px solid #1e2a3a;padding:0 20px;height:52px;display:flex;align-items:center;gap:14px;flex-shrink:0}
   .topbar-logo{font-size:15px;font-weight:700;color:#60a5fa;letter-spacing:0.3px;display:flex;align-items:center;gap:8px}
-  .topbar-logo::before{content:'🛡';font-size:16px}
   .topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px}
   .status-pill{display:flex;align-items:center;gap:5px;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:600;border:1px solid;transition:all 0.3s}
   .status-pill.open{background:rgba(16,185,129,0.1);border-color:#10b981;color:#34d399}
@@ -25,17 +24,17 @@
   @keyframes blink{0%,100%{opacity:1}50%{opacity:0.3}}
   .hdr-count{font-size:12px;color:#94a3b8;padding:4px 10px;background:#1e2a3a;border-radius:12px}
 
-  /* LAYOUT */
+  /* Sayfa yerleşimi */
   .layout{display:grid;grid-template-columns:260px 1fr 290px;gap:0;height:calc(100vh - 52px);overflow:hidden}
   .col{display:flex;flex-direction:column;overflow:hidden}
   .col.left{border-right:1px solid #1e2a3a;background:#0d1420}
   .col.right{border-left:1px solid #1e2a3a;background:#0d1420}
 
-  /* SECTIONS */
+  /* Bölümler */
   .sec{border-bottom:1px solid #1e2a3a;padding:14px}
   .sec-title{font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:10px}
 
-  /* CONTROL */
+  /* Sunucu kontrolü */
   .port-row{display:flex;gap:6px;margin-bottom:10px}
   .port-input{flex:1;padding:7px 10px;background:#0a0d14;border:1px solid #1e2a3a;border-radius:5px;color:#e2e8f0;font-size:12px;font-family:'Inter',sans-serif;outline:none;transition:border-color 0.2s}
   .port-input:focus{border-color:#3b82f6}
@@ -46,7 +45,7 @@
   .btn-red{background:linear-gradient(135deg,#dc2626,#ef4444);color:#fff}
   .btn-red:hover{background:linear-gradient(135deg,#b91c1c,#dc2626);transform:translateY(-1px)}
 
-  /* INFO ROWS */
+  /* Bilgi satırları */
   .info-row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #1a2235;font-size:11px}
   .info-row:last-child{border-bottom:none}
   .ik{color:#64748b}
@@ -55,14 +54,14 @@
   .iv.red{color:#f87171}
   .iv.yellow{color:#fbbf24}
 
-  /* CLIENT CARDS */
+  /* İstemci kartları */
   .client-card{background:#0a0d14;border:1px solid #1e2a3a;border-radius:6px;padding:10px;margin-bottom:8px;animation:fadeIn 0.3s}
   .client-name{font-size:12px;font-weight:600;color:#60a5fa;margin-bottom:6px}
   .client-row{display:flex;justify-content:space-between;font-size:10px;color:#64748b;margin-bottom:2px}
   .client-row span:last-child{color:#cbd5e1}
   .empty-msg{text-align:center;padding:28px 12px;color:#374151;font-size:12px;line-height:1.6}
 
-  /* TOPOLOGY */
+  /* Topoloji alanı */
   .topo{display:flex;align-items:center;justify-content:center;gap:6px;padding:12px 8px;flex-wrap:wrap}
   .topo-node{background:#1a2235;border:1px solid #2d3f55;border-radius:5px;padding:7px 10px;font-size:10px;text-align:center;min-width:70px;transition:all 0.3s}
   .topo-node.server-node{border-color:#3b82f6;background:#0a1628}
@@ -71,7 +70,7 @@
   .topo-sub{color:#64748b;font-size:9px}
   .topo-arrow{color:#2d3f55;font-size:14px}
 
-  /* TABS */
+  /* Sekmeler */
   .tabs{display:flex;border-bottom:1px solid #1e2a3a;background:#0d1420;flex-shrink:0}
   .tab{padding:10px 14px;font-size:11px;font-weight:500;cursor:pointer;border-bottom:2px solid transparent;color:#64748b;transition:all 0.2s;white-space:nowrap}
   .tab.active{color:#60a5fa;border-bottom-color:#3b82f6}
@@ -79,7 +78,7 @@
   .tab-content{display:none;flex:1;flex-direction:column;overflow:hidden}
   .tab-content.active{display:flex}
 
-  /* TRAFFIC */
+  /* Paket trafiği */
   .traffic-feed{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:10px}
   .traffic-item{background:#0d1420;border:1px solid #1e2a3a;border-radius:5px;padding:9px;animation:fadeIn 0.3s}
   .traffic-item.text-msg{border-left:3px solid #3b82f6}
@@ -97,7 +96,7 @@
   .traffic-empty{text-align:center;padding:40px 16px;color:#374151;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
   .traffic-empty-icon{font-size:32px}
 
-  /* LOGS */
+  /* Log alanı */
   .log-feed{flex:1;overflow-y:auto;padding:8px;font-family:'Consolas','Courier New',monospace;font-size:10px}
   .log-line{padding:3px 6px;border-radius:3px;margin-bottom:2px;display:flex;gap:6px;line-height:1.4}
   .log-time{color:#374151;flex-shrink:0;width:75px}
@@ -115,14 +114,14 @@
   .level-WARNING .log-level{color:#fbbf24}
   .level-INFO .log-level{color:#60a5fa}
 
-  /* FILES */
+  /* Dosya deposu */
   .file-item{display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid #1a2235;font-size:11px}
   .file-item:last-child{border-bottom:none}
   .file-link{color:#60a5fa;cursor:pointer;text-decoration:none}
   .file-link:hover{text-decoration:underline}
   .file-meta{color:#64748b}
 
-  /* METRICS */
+  /* Metrik alanı */
   .metric-row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #1a2235;font-size:11px}
   .metric-row:last-child{border-bottom:none}
   .mk{color:#64748b}
@@ -132,12 +131,12 @@
   .metric-table td{padding:5px 7px;border-bottom:1px solid #1a2235;color:#cbd5e1}
   .metric-table tr:last-child td{border-bottom:none}
 
-  /* SCROLLBAR */
+  /* Kaydırma çubuğu */
   ::-webkit-scrollbar{width:3px}
   ::-webkit-scrollbar-track{background:transparent}
   ::-webkit-scrollbar-thumb{background:#1e2a3a;border-radius:3px}
 
-  /* TOOLBAR */
+  /* Araç çubuğu */
   .toolbar{display:flex;justify-content:flex-end;padding:7px 10px;border-bottom:1px solid #1e2a3a;flex-shrink:0}
   .btn-sm{padding:3px 10px;border:1px solid #1e2a3a;background:#0d1420;color:#94a3b8;border-radius:4px;font-size:10px;cursor:pointer;font-family:'Inter',sans-serif}
   .btn-sm:hover{border-color:#3b82f6;color:#60a5fa}
@@ -148,7 +147,7 @@
 </head>
 <body>
 
-<!-- TOP BAR -->
+<!-- Üst çubuk -->
 <div class="topbar">
   <div class="topbar-logo">SUNUCU KONTROL MERKEZİ</div>
   <div class="topbar-right">
@@ -163,10 +162,10 @@
 
 <div class="layout">
 
-  <!-- LEFT COLUMN -->
+  <!-- Sol sütun -->
   <div class="col left">
 
-    <!-- SERVER CONTROL -->
+    <!-- Sunucu kontrolü -->
     <div class="sec">
       <div class="sec-title">TCP Sunucu Kontrolü</div>
       <div id="server-error-toast" style="display:none;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.4);border-radius:4px;padding:7px 9px;font-size:11px;color:#f87171;margin-bottom:8px;line-height:1.4"></div>
@@ -176,7 +175,7 @@
       <button id="toggle-btn" class="btn btn-green" onclick="toggleServer()">Sunucuyu Başlat</button>
     </div>
 
-    <!-- SERVER INFO -->
+    <!-- Sunucu bilgileri -->
     <div class="sec">
       <div class="sec-title">Sunucu Bilgileri</div>
       <div class="info-row"><span class="ik">Port</span><span class="iv" id="info-port">12345</span></div>
@@ -185,7 +184,7 @@
       <div class="info-row"><span class="ik">Yöntem</span><span class="iv" id="info-crypto">-</span></div>
     </div>
 
-    <!-- CLIENTS -->
+    <!-- Bağlı istemciler -->
     <div class="sec" style="flex:1;overflow-y:auto;padding-bottom:0">
       <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center">
         <span>Bağlı İstemciler</span>
@@ -196,7 +195,7 @@
       </div>
     </div>
 
-    <!-- TOPOLOGY -->
+    <!-- Topoloji -->
     <div class="sec" style="padding:10px 14px">
       <div class="sec-title">Topoloji</div>
       <div class="topo">
@@ -219,7 +218,7 @@
 
   </div>
 
-  <!-- CENTER COLUMN -->
+  <!-- Orta sütun -->
   <div class="col" style="background:#0a0d14">
     <div class="tabs">
       <div class="tab active" id="tab-btn-traffic" onclick="switchTab('traffic',this)">Paket İzleme</div>
@@ -227,21 +226,20 @@
       <div class="tab" id="tab-btn-files" onclick="switchTab('files',this)">Depo</div>
     </div>
 
-    <!-- TRAFFIC TAB -->
+    <!-- Paket izleme sekmesi -->
     <div class="tab-content active" id="tab-traffic">
       <div class="toolbar">
         <button class="btn-sm" onclick="clearTraffic()">Temizle</button>
       </div>
       <div class="traffic-feed" id="traffic-feed">
         <div class="traffic-empty" id="traffic-empty">
-          <div class="traffic-empty-icon">📡</div>
           <div>Paket yönlendirme dinleniyor...</div>
           <div style="font-size:11px;color:#1f2a3a">İstemcilerden gelen mesajlar burada görünecek</div>
         </div>
       </div>
     </div>
 
-    <!-- LOGS TAB -->
+    <!-- Sunucu logları sekmesi -->
     <div class="tab-content" id="tab-logs">
       <div class="toolbar">
         <button class="btn-sm" onclick="clearLogs()">Temizle</button>
@@ -249,7 +247,7 @@
       <div class="log-feed" id="log-feed"></div>
     </div>
 
-    <!-- FILES TAB -->
+    <!-- Kaydedilen dosyalar sekmesi -->
     <div class="tab-content" id="tab-files">
       <div class="sec" style="border-bottom:none;flex:1;overflow-y:auto" id="files-panel">
         <div class="empty-msg">Henüz dosya iletilmedi.</div>
@@ -257,9 +255,9 @@
     </div>
   </div>
 
-  <!-- RIGHT COLUMN -->
+  <!-- Sağ sütun -->
   <div class="col right">
-    <!-- Last Metric -->
+    <!-- Son el sıkışma -->
     <div class="sec">
       <div class="sec-title" style="display:flex;justify-content:space-between">
         <span>Son El Sıkışma</span>
@@ -274,7 +272,7 @@
       <div class="metric-row"><span class="mk">Toplam Paket</span><span class="mv" id="m-pkt">-</span></div>
     </div>
 
-    <!-- Metrics History -->
+    <!-- Ölçüm geçmişi -->
     <div class="sec" style="flex:1;overflow-y:auto;padding-bottom:0">
       <div class="sec-title" style="display:flex;justify-content:space-between;align-items:center">
         <span>Ölçüm Geçmişi</span>
@@ -319,7 +317,7 @@ function toggleServer() {
 }
 
 function clearTraffic() {
-  document.getElementById('traffic-feed').innerHTML = '<div class="traffic-empty"><div class="traffic-empty-icon">📡</div><div>Temizlendi</div></div>';
+  document.getElementById('traffic-feed').innerHTML = '<div class="traffic-empty"><div>Temizlendi</div></div>';
   tabTrafficCount = 0;
 }
 
@@ -339,7 +337,7 @@ function exportMetrics() {
   a.click();
 }
 
-// ========== SOCKET EVENTS ==========
+// Socket.IO olay dinleyicileri
 socket.on('connect', () => { console.log('[+] Panele bağlandı'); });
 
 socket.on('server_control_status', (data) => {
@@ -375,12 +373,12 @@ socket.on('server_log', (entry) => { addLogLine(entry); });
 
 socket.on('traffic_item', (item) => { addTrafficItem(item); });
 
-// ========== UPDATE FUNCTIONS ==========
+// Arayüz güncelleme fonksiyonları
 function updateServerStatus(state) {
   const on = state.tcp_active;
   const port = state.tcp_port;
 
-  // Top bar
+  // Üst durum göstergesi
   const pill = document.getElementById('tcp-status-pill');
   pill.className = 'status-pill ' + (on ? 'open' : 'closed');
   document.getElementById('tcp-status-text').textContent = on ? 'TCP :' + port + ' Açık' : 'TCP Kapalı';
@@ -391,15 +389,15 @@ function updateServerStatus(state) {
   hdrBtn.className = 'btn ' + (on ? 'btn-red' : 'btn-green');
   hdrBtn.style.cssText = 'width:auto;padding:5px 14px;font-size:11px';
 
-  // Left panel button
+  // Sol panel başlat/durdur butonu
   const btn = document.getElementById('toggle-btn');
   btn.textContent = on ? 'Sunucuyu Durdur' : 'Sunucuyu Başlat';
   btn.className = 'btn ' + (on ? 'btn-red' : 'btn-green');
 
-  // Port input
+  // Port girişi
   document.getElementById('tcp-port-input').disabled = on;
 
-  // Info rows
+  // Sunucu bilgi satırları
   document.getElementById('info-port').textContent = port;
   const statusEl = document.getElementById('info-status');
   statusEl.textContent = on ? 'Çalışıyor' : 'Durduruldu';
@@ -407,7 +405,7 @@ function updateServerStatus(state) {
   document.getElementById('info-mode').textContent = state.active_mode || '-';
   document.getElementById('info-crypto').textContent = state.active_crypto || '-';
 
-  // Topo port
+  // Topoloji port etiketi
   document.getElementById('topo-port-sub').textContent = ':' + port;
 }
 
@@ -415,7 +413,7 @@ function updateClients(clients) {
   const badge = document.getElementById('client-count-badge');
   badge.textContent = clients.length + ' Aktif';
 
-  // Topology
+  // Topoloji düğümleri
   if (clients[0]) {
     document.getElementById('topo-c1').className = 'topo-node active-node';
     document.getElementById('topo-c1-sub').textContent = clients[0].name;
@@ -520,11 +518,10 @@ function addTrafficItem(item) {
                   background:rgba(59,130,246,0.12);border:1px solid rgba(59,130,246,0.35);
                   border-radius:4px;color:#60a5fa;font-size:11px;font-weight:600;
                   text-decoration:none;transition:background 0.2s"
-           onmouseover="this.style.background='rgba(59,130,246,0.22)'" onmouseout="this.style.background='rgba(59,130,246,0.12)'">⬇ İndir</a>`
+           onmouseover="this.style.background='rgba(59,130,246,0.22)'" onmouseout="this.style.background='rgba(59,130,246,0.12)'">İndir</a>`
       : '';
     contentHtml = `
       <div class="t-content" style="display:flex;align-items:center;gap:8px;max-height:none">
-        <span style="font-size:22px">📄</span>
         <div>
           <div style="color:#e2e8f0;font-weight:600;font-size:12px;margin-bottom:1px">${escHtml(fname)}</div>
           <div style="color:#64748b;font-size:11px">${formatBytes(fsize)}</div>

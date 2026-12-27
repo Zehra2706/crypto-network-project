@@ -66,17 +66,17 @@ def server_ml_kem_handshake(client_sock, recv_exact, start_time):
 
     return aes_key
 
-# Sunucu tarafı için ML-KEM-768 anahtar çifti üretir."
+# Sunucu tarafı için kuantum dayanıklı Kyber (ML-KEM-768) anahtar çifti üretir (Private Key sunucuda kalır, Public Key istemciye gönderilir).
 def generate_ml_kem_keypair():
     public_key, private_key = keygen()
     return public_key, private_key
 
-# İstemci tarafı için ML-KEM-768 kapsülleme işlemi yapar.
+# İstemci tarafı için: Sunucunun Public Key'ini alıp tek hamlede hem kilitli kapsülü (ciphertext - sunucuya gönderilir) hem de ortak sırrı (shared_secret - istemcide kalır) üretir.
 def encapsulate_ml_kem(server_public_key):
     ciphertext, shared_secret = encaps(server_public_key)
     return ciphertext, shared_secret
 
-# Sunucu tarafı için ML-KEM-768 kapsül çözme işlemi yapar.
+# Sunucu tarafı için: İstemciden gelen kilitli kapsülü (ciphertext) kendi gizli Private Key'i ile açıp içinden aynı ortak sırrı (shared_secret) çıkarır.
 def decapsulate_ml_kem(private_key, ciphertext):
     shared_secret = decaps(private_key, ciphertext)
     return shared_secret

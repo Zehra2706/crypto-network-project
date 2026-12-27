@@ -11,7 +11,7 @@
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Inter',sans-serif;background:#0a0d14;color:#e2e8f0;min-height:100vh;overflow:hidden}
 
-  /* TOP BAR */
+  /* Üst çubuk */
   .topbar{background:linear-gradient(135deg,#0f1623 0%,#161d2e 100%);border-bottom:1px solid #1e2a3a;padding:0 20px;height:54px;display:flex;align-items:center;gap:12px;flex-shrink:0}
   .topbar-logo{font-size:17px;font-weight:700;color:#34d399;display:flex;align-items:center;gap:8px}
   .topbar-right{margin-left:auto;display:flex;align-items:center;gap:10px}
@@ -23,25 +23,25 @@
   .conn-label.on{color:#34d399}
   .user-badge{background:#1e2a3a;border:1px solid #334155;border-radius:6px;padding:5px 11px;font-size:13px;color:#f8fafc;font-weight:600}
 
-  /* LAYOUT */
+  /* Sayfa yerleşimi */
   .layout{display:grid;grid-template-columns:clamp(295px,21vw,370px) 1fr clamp(315px,22vw,395px);gap:0;height:calc(100vh - 54px);overflow:hidden}
   .sidebar{border-right:1px solid #1e2a3a;display:flex;flex-direction:column;background:#0d1420;min-height:0;overflow-y:auto}
   .main-area{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:radial-gradient(circle at top,#0f172a 0%,#080b11 65%);position:relative;transition:box-shadow 0.2s}
   .main-area.drag-active{box-shadow:inset 0 0 0 2px #3b82f6}
   .right-panel{border-left:1px solid #1e2a3a;display:flex;flex-direction:column;background:#0d1420;min-height:0;overflow:hidden}
 
-  /* SIDEBAR SECTIONS */
+  /* Sol panel bölümleri */
   .sec{padding:13px 16px;border-bottom:1px solid #1e2a3a;flex-shrink:0}
   .sec-title{font-size:12px;font-weight:700;color:#cbd5e1;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:9px}
 
-  /* FORM */
+  /* Form alanları */
   .form-group{margin-bottom:9px}
   .form-label{font-size:12.5px;color:#cbd5e1;margin-bottom:4px;display:block;font-weight:600}
   .form-input{width:100%;padding:8px 11px;background:#0a0d14;border:1px solid #334155;border-radius:6px;color:#ffffff;font-size:14px;font-family:'Inter',sans-serif;outline:none;transition:border-color 0.2s}
   .form-input:focus{border-color:#3b82f6}
   .form-input:disabled{opacity:0.65;cursor:not-allowed}
 
-  /* MODE SELECTION */
+  /* Mod seçimi */
   .mode-opt{display:flex;align-items:center;gap:9px;padding:8px 11px;border:1px solid #334155;border-radius:6px;cursor:pointer;transition:all 0.2s;margin-bottom:6px}
   .mode-opt:hover{border-color:#3b82f6;background:#0a1628}
   .mode-opt.sel-secure{border-color:#10b981;background:rgba(16,185,129,0.1)}
@@ -51,7 +51,7 @@
   .mode-opt.sel-secure .mode-opt-label{color:#34d399}
   .mode-opt.sel-insecure .mode-opt-label{color:#fbbf24}
 
-  /* CRYPTO DROPDOWN - only shown in secure mode */
+  /* Kripto seçimi (yalnızca güvenli modda görünür) */
   .crypto-wrap{margin-top:8px}
   .form-select{width:100%;padding:8px 11px;background:#0a0d14;border:1px solid #334155;border-radius:6px;color:#ffffff;font-size:14px;font-family:'Inter',sans-serif;outline:none;transition:border-color 0.2s}
   .form-select:focus{border-color:#3b82f6}
@@ -59,7 +59,7 @@
 
   .insecure-notice{background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.45);border-radius:6px;padding:9px 11px;font-size:12.5px;color:#fde68a;margin-top:7px;display:none}
 
-  /* BUTTONS */
+  /* Butonlar */
   .btn{padding:10px 14px;border:none;border-radius:7px;font-size:14px;font-weight:700;cursor:pointer;width:100%;transition:all 0.2s;font-family:'Inter',sans-serif;margin-bottom:6px}
   .btn:last-child{margin-bottom:0}
   .btn-connect{background:linear-gradient(135deg,#059669,#10b981);color:#fff}
@@ -68,7 +68,7 @@
   .btn-disconnect:hover{background:linear-gradient(135deg,#b91c1c,#dc2626);transform:translateY(-1px)}
   .btn:disabled{opacity:0.45;cursor:not-allowed;transform:none!important}
 
-  /* SESSION INFO */
+  /* Oturum bilgisi */
   .info-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #1e2a3a;font-size:13px}
   .info-row:last-child{border-bottom:none}
   .ik{color:#cbd5e1;font-weight:500}
@@ -76,7 +76,7 @@
   .iv.green{color:#34d399}
   .iv.yellow{color:#fbbf24}
 
-  /* CHAT */
+  /* Sohbet alanı */
   .chat-header{height:52px;padding:0 20px;background:rgba(13,20,32,0.95);border-bottom:1px solid #1e2a3a;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0}
   .chat-header-info{display:flex;align-items:center;gap:9px;min-width:0}
   .chat-header-title{font-size:15px;font-weight:700;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -93,7 +93,7 @@
 
   .sys-notice{align-self:center;background:#151f32;border:1px solid #334155;color:#f1f5f9;font-size:12.5px;font-weight:600;padding:5px 14px;border-radius:999px;margin:3px 0}
 
-  /* MESSAGES */
+  /* Mesaj baloncukları */
   .msg{min-width:190px;max-width:72%;padding:12px 17px;border-radius:14px;font-size:15.5px;line-height:1.5;box-shadow:0 3px 12px rgba(0,0,0,0.3)}
   .msg.self{align-self:flex-end;background:linear-gradient(135deg,rgba(16,185,129,0.24),rgba(5,150,105,0.16));border:1px solid rgba(16,185,129,0.48);border-bottom-right-radius:4px}
   .msg.other{align-self:flex-start;background:#162033;border:1px solid #334155;border-bottom-left-radius:4px}
@@ -113,7 +113,7 @@
   .file-bubble-name{color:#93c5fd;font-weight:700;margin-bottom:4px;font-size:15px}
   .file-bubble-meta{color:#cbd5e1;font-size:12.5px}
 
-  /* CHAT INPUT */
+  /* Mesaj giriş alanı */
   .chat-footer{padding:12px 20px;border-top:1px solid #1e2a3a;background:#0d1420;flex-shrink:0}
   .chat-input-row{display:flex;gap:10px;align-items:center}
   .btn-attach{height:46px;padding:0 15px;display:flex;align-items:center;justify-content:center;gap:6px;background:#0a0d14;border:1px solid #334155;border-radius:9px;color:#f8fafc;font-size:13.5px;font-weight:700;cursor:pointer;transition:all 0.2s;flex-shrink:0;font-family:'Inter',sans-serif}
@@ -127,7 +127,7 @@
   .btn-send:disabled{opacity:0.45;cursor:not-allowed;transform:none}
   .chat-hint{margin-top:6px;font-size:12px;color:#cbd5e1;display:flex;justify-content:space-between}
 
-  /* PDF PREVIEW BAR */
+  /* PDF önizleme çubuğu */
   .pdf-bar{display:none;align-items:center;gap:9px;margin-bottom:8px;padding:8px 12px;border:1px solid #10b981;border-radius:7px;background:rgba(16,185,129,0.1)}
   .pdf-bar.show{display:flex}
   .pdf-fname{font-size:13.5px;color:#ffffff;font-weight:600;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -136,10 +136,10 @@
   .pdf-btn-send:disabled{opacity:0.5;cursor:not-allowed}
   .pdf-btn-cancel{background:none;border:1px solid #475569;color:#f1f5f9;border-radius:5px;padding:6px 10px;font-size:12.5px;cursor:pointer;font-family:'Inter',sans-serif;flex-shrink:0}
 
-  /* ERROR TOAST */
+  /* Hata uyarı kutusu */
   .error-toast{background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.55);border-radius:6px;padding:9px 12px;font-size:13px;color:#fecaca;margin-bottom:10px;display:none;line-height:1.45}
 
-  /* RIGHT PANEL */
+  /* Sağ panel */
   .rsec{padding:14px 15px;border-bottom:1px solid #1e2a3a;flex-shrink:0}
   .rsec-title{font-size:12px;font-weight:700;color:#e2e8f0;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
   .metric-cards{display:flex;gap:7px;margin-bottom:0}
@@ -152,7 +152,7 @@
   .mtable th{padding:7px 5px;border-bottom:1px solid #334155;color:#cbd5e1;text-align:left;font-size:12px;font-weight:700}
   .mtable td{padding:7px 5px;border-bottom:1px solid #1e2a3a;color:#ffffff}
 
-  /* SCROLLBAR */
+  /* Kaydırma çubuğu */
   ::-webkit-scrollbar{width:8px;height:8px}
   ::-webkit-scrollbar-track{background:#0a0f18}
   ::-webkit-scrollbar-thumb{background:#334155;border-radius:6px}
@@ -161,7 +161,7 @@
 </head>
 <body>
 
-<!-- TOP BAR -->
+<!-- Üst çubuk -->
 <div class="topbar">
   <div class="topbar-logo">İSTEMCİ PANELİ</div>
   <div class="topbar-right">
@@ -174,7 +174,7 @@
 
 <div class="layout">
 
-  <!-- SIDEBAR -->
+  <!-- Sol panel -->
   <div class="sidebar">
 
     <!-- BAĞLANTI AYARLARI -->
@@ -248,13 +248,13 @@
 
   </div>
 
-  <!-- CHAT AREA -->
+  <!-- Sohbet alanı -->
   <div class="main-area" id="main-area" ondragover="onDragOver(event)" ondragleave="onDragLeave(event)" ondrop="onDrop(event)">
     <div class="chat-header">
       <div class="chat-header-info">
         <div>
           <div class="chat-header-title" id="chat-hdr-title">Güvenli İletişim Kanalı</div>
-          <div class="chat-header-sub" id="chat-hdr-sub">Bağlı değil — Sol panelden sunucu ayarlarını seçip bağlanın</div>
+          <div class="chat-header-sub" id="chat-hdr-sub">Bağlı değil - Sol panelden sunucu ayarlarını seçip bağlanın</div>
         </div>
       </div>
       <button type="button" class="btn-clear-chat" onclick="clearChat()">Sohbeti Temizle</button>
@@ -288,7 +288,7 @@
     </div>
   </div>
 
-  <!-- RIGHT PANEL -->
+  <!-- Sağ panel -->
   <div class="right-panel">
     <!-- EL SIKIŞMA METRİKLERİ -->
     <div class="rsec">
@@ -331,7 +331,7 @@ let isConnected = false;
 let selectedFile = null;
 let metricsHistory = [];
 
-// ===== MOD SEÇİMİ =====
+// Mod seçimi değiştiğinde algoritmaları gösterir veya gizler
 function onModeChange(el, val) {
   document.querySelectorAll('.mode-opt').forEach(o => {
     o.classList.remove('sel-secure', 'sel-insecure');
@@ -345,17 +345,15 @@ function onModeChange(el, val) {
     document.getElementById('crypto-group').style.display = 'none';
     document.getElementById('insecure-notice').style.display = 'block';
   }
-  // Update radio
   document.querySelectorAll('input[name="mode"]').forEach(r => { r.checked = r.value === val; });
 }
 
-// Initialize
 (function() {
   document.getElementById('crypto-group').style.display = 'block';
   document.getElementById('insecure-notice').style.display = 'none';
 })();
 
-// ===== BAĞLANTI =====
+// Sunucuya bağlanma isteğini Python tarafına iletir
 function connectToServer() {
   hideError();
   const ip = document.getElementById('server-ip').value.trim() || '127.0.0.1';
@@ -421,7 +419,7 @@ function setConnected(connected, data) {
     document.getElementById('s-aes').textContent = data.aes_text || '-';
     document.getElementById('s-aes').className = 'iv' + (data.use_manual ? ' yellow' : (data.aes_text && data.aes_text !== 'Yok (Düz Metin)' ? ' green' : ''));
 
-    document.getElementById('chat-hdr-title').textContent = `${data.username || 'İstemci'} — Aktif İletişim Kanalı`;
+    document.getElementById('chat-hdr-title').textContent = `${data.username || 'İstemci'} - Aktif İletişim Kanalı`;
     document.getElementById('chat-hdr-sub').textContent = `${data.mode_text || ''} • ${data.crypto_text || ''}${data.aes_text && data.aes_text !== 'Yok (Düz Metin)' ? ' • ' + data.aes_text : ''}`;
     document.getElementById('chat-aes-pill').textContent = data.aes_text || '';
 
@@ -468,7 +466,7 @@ function setConnected(connected, data) {
     document.getElementById('s-aes').className = 'iv';
 
     document.getElementById('chat-hdr-title').textContent = 'Güvenli İletişim Kanalı';
-    document.getElementById('chat-hdr-sub').textContent = 'Bağlı değil — Sol panelden sunucu ayarlarını seçip bağlanın';
+    document.getElementById('chat-hdr-sub').textContent = 'Bağlı değil - Sol panelden sunucu ayarlarını seçip bağlanın';
     document.getElementById('chat-aes-pill').textContent = '';
 
     document.getElementById('chat-input').disabled = true;
@@ -511,7 +509,7 @@ function clearChat() {
   onChatScroll();
 }
 
-// ===== CHAT =====
+// Metin mesajını gönderir
 function sendText() {
   const input = document.getElementById('chat-input');
   const text = input.value.trim();
@@ -524,17 +522,20 @@ document.getElementById('chat-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }
 });
 
+// Python (tcp_listener) mesajı çözüp gönderdiğinde bu fonksiyon mesaj baloncuğunu sohbet ekranına çizer
 function addMessage(data) {
-  const box = document.getElementById('chat-box');
+  const box = document.getElementById('chat-box'); // Sohbet kutusunu bulur
   const welcome = document.getElementById('chat-welcome');
-  if (welcome) welcome.style.display = 'none';
+  if (welcome) welcome.style.display = 'none'; // İlk karşılama yazısını gizler
 
+  // Mesaj güvenli modda şifreli geldiyse "Şifreli", güvensiz modda geldiyse "Açık" etiketi koyar
   const encTag = data.was_encrypted
     ? '<span class="enc-tag enc">Şifreli</span>'
     : '<span class="enc-tag plain">Açık</span>';
 
   const sizeInfo = data.total_bytes ? `<span class="msg-size">${formatBytes(data.total_bytes)}</span>` : '';
 
+  // Mesajı ben gönderdiysem sağ tarafa yeşil (self), karşıdan geldiyse sol tarafa mavi (other) baloncuk oluşturur
   const div = document.createElement('div');
   div.className = 'msg ' + (data.is_self ? 'self' : 'other');
   div.innerHTML = `
@@ -542,11 +543,11 @@ function addMessage(data) {
     <div class="msg-text">${escHtml(data.text)}</div>
     <div class="msg-footer"><span>${data.time}</span><span style="display:flex;gap:4px;align-items:center">${sizeInfo}${encTag}</span></div>
   `;
-  box.appendChild(div);
-  box.scrollTop = box.scrollHeight;
+  box.appendChild(div); // Baloncuğu sohbet ekranına ekler
+  box.scrollTop = box.scrollHeight; // Ekranı otomatik en son gelen mesaja kaydırır
 }
 
-// ===== PDF =====
+// PDF dosyası seçimi ve gönderimi
 function setPdfFile(file) {
   if (!file) return;
   if (!file.type.includes('pdf') && !file.name.toLowerCase().endsWith('.pdf')) {
@@ -628,16 +629,18 @@ function sendFile(e) {
   reader.readAsDataURL(selectedFile);
 }
 
+// Python (tcp_listener) gelen PDF dosyasını çözüp kaydettiğinde bu fonksiyon dosya baloncuğunu ve İndir butonunu ekrana çizer
 function addFileMessage(data) {
-  const box = document.getElementById('chat-box');
+  const box = document.getElementById('chat-box'); // Sohbet kutusunu bulur
   const welcome = document.getElementById('chat-welcome');
   if (welcome) welcome.style.display = 'none';
 
+  // Şifreli mi açık mı geldiğini etikete yazar
   const encTag = data.was_encrypted
     ? '<span class="enc-tag enc">Şifreli</span>'
     : '<span class="enc-tag plain">Açık</span>';
 
-  // İndirme linki: alınan dosyalar için (saved_filename varsa)
+  // Karşıdan gelen dosyaysa (saved_filename varsa) "İndir" butonu koyar, bizim gönderdiğimizse "Gönderildi" yazar
   const dlBtn = data.saved_filename
     ? `<a href="/downloads/${encodeURIComponent(data.saved_filename)}" target="_blank" download
          style="display:inline-flex;align-items:center;gap:5px;margin-top:7px;padding:5px 12px;
@@ -646,6 +649,7 @@ function addFileMessage(data) {
          İndir</a>`
     : `<span style="display:inline-block;margin-top:5px;font-size:10px;color:#34d399">Gönderildi</span>`;
 
+  // PDF baloncuğunu oluşturup sohbet ekranına ekler ve en alta kaydırır
   const div = document.createElement('div');
   div.className = 'file-bubble ' + (data.is_self ? 'self' : 'other');
   div.innerHTML = `
@@ -662,7 +666,7 @@ function addFileMessage(data) {
 }
 
 
-// ===== METRİKLER =====
+// El sıkışma metriklerini tabloya ekler ve CSV olarak indirir
 function addMetric(m) {
   metricsHistory.push(m);
   renderMetricsTable();
@@ -696,7 +700,7 @@ function exportMetrics() {
   a.click();
 }
 
-// ===== HATA GÖSTER =====
+// Hata mesajı gösterme ve gizleme
 function showError(msg) {
   const el = document.getElementById('error-toast');
   el.textContent = msg;
@@ -711,7 +715,7 @@ function hideError() {
   document.getElementById('conn-dot').className = 'conn-dot';
 }
 
-// ===== FORMAT =====
+// Yardımcı biçimlendirme fonksiyonları
 function formatBytes(b) {
   if (b == null || b === undefined) return '-';
   if (b < 1024) return b + ' B';
@@ -724,7 +728,7 @@ function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
-// ===== SOCKET.IO EVENTS =====
+// Socket.IO olay dinleyicileri
 socket.on('connect', () => { console.log('[+] Flask paneline bağlandı'); });
 
 socket.on('session_ready', (data) => { console.log('[+] Oturum hazır:', data.sid); });
@@ -738,10 +742,13 @@ socket.on('connection_status', (data) => {
   }
 });
 
+// Python arka planda (tcp_listener) yeni bir metin mesajı çözüp gönderdiğinde yakalar ve ekrana yansıtır
 socket.on('new_message', (data) => { addMessage(data); });
 
+// Python arka planda (tcp_listener) yeni bir PDF dosyası çözüp kaydettiğinde yakalar ve ekrana yansıtır
 socket.on('new_file', (data) => { addFileMessage(data); });
 
+// Hata mesajı geldiğinde kırmızı uyarı kutusunda gösterir
 socket.on('error_message', (data) => { showError(data.error || 'Bir hata oluştu.'); });
 </script>
 </body>

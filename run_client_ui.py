@@ -10,7 +10,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from client_ui.client_app import app, socketio
-
+#tek seferligine tarayicida adresi acar
 def open_browser(port):
     time.sleep(1.2)
     try:

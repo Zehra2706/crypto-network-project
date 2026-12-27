@@ -72,27 +72,27 @@ def server_rsa_handshake(client_sock, recv_exact, start_time):
 
     return aes_key
 
-# Sunucu tarafı için RSA-2048 anahtar çifti üretir.
+# Sunucu tarafı için RSA-2048 anahtar çifti (Private Key + Public Key) üretir.
 def generate_rsa_keys():
     private_key = rsa.generate_private_key(
-        public_exponent=65537,
-        key_size=2048
+        public_exponent=65537,  # Standart RSA açık üs değeri
+        key_size=2048  # 2048-bit anahtar uzunluğu
     )
-    public_key = private_key.public_key()
+    public_key = private_key.public_key()  # Özel anahtardan eşleşen açık anahtarı çıkarır
     return private_key, public_key
 
-# İstemciye göndermek için Public Key'i PEM formatına çevirir.
+# İstemciye ağ üzerinden göndermek için Public Key'i PEM bayt formatına çevirir.
 def get_public_key_pem(public_key):
     return public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo
     )
 
-# İstemciden gelen şifreli AES anahtarını sunucunun Private Key'i ile çözer.
+# İstemciden gelen kilitli AES anahtarını sadece sunucuda bulunan RSA Private Key ile çözer.
 def decrypt_aes_key(private_key, encrypted_aes_key):
     aes_key = private_key.decrypt(
         encrypted_aes_key,
-        padding.OAEP(
+        padding.OAEP(  # Güvenli RSA-OAEP (SHA-256) dolgulama şeması ile kilidi açar
             mgf=padding.MGF1(algorithm=hashes.SHA256()),
             algorithm=hashes.SHA256(),
             label=None
@@ -100,13 +100,13 @@ def decrypt_aes_key(private_key, encrypted_aes_key):
     )
     return aes_key
 
-# İstemci tarafı için AES anahtarını sunucunun Public Key'i ile şifreler.
+# İstemci tarafı için: Rastgele ürettiği 16 baytlık AES anahtarını sunucudan gelen RSA Public Key ile şifreler (kilitler).
 def encrypt_aes_key_with_server_public(pem_public_key_data, aes_key):
-    public_key = serialization.load_pem_public_key(pem_public_key_data)
+    public_key = serialization.load_pem_public_key(pem_public_key_data)  # Gelen PEM baytlarını Public Key nesnesine yükler
     
     encrypted_aes_key = public_key.encrypt(
         aes_key,
-        padding.OAEP(
+        padding.OAEP(  # Sunucuyla aynı RSA-OAEP (SHA-256) şemasını kullanarak AES şifresini kilitler (256 bayt çıkar)
             mgf=padding.MGF1(algorithm=hashes.SHA256()),
             algorithm=hashes.SHA256(),
             label=None

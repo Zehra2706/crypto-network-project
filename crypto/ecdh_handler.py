@@ -75,11 +75,11 @@ def server_ecdh_handshake(client_sock, recv_exact, start_time):
 
     return aes_key
 
-# ECDH (Elliptic Curve Diffie-Hellman) özel anahtar üretir.
+# Standart SECP256R1 (256-bit P-256) eliptik eğrisi üzerinde tarafın kendi gizli Private Key'ini üretir (çok hızlıdır, kimseye gönderilmez).
 def generate_ecdh_private_key():
     return ec.generate_private_key(ec.SECP256R1())
 
-# Karşı tarafa göndermek için Public Key'i PEM formatına çevirir.
+# Karşı tarafa ağdan göndermek için eliptik eğri Public Key'ini çıkarıp PEM baytlarına çevirir.
 def get_ecdh_public_bytes(private_key) -> bytes:
     public_key = private_key.public_key()
     return public_key.public_bytes(
@@ -87,14 +87,14 @@ def get_ecdh_public_bytes(private_key) -> bytes:
         format=serialization.PublicFormat.SubjectPublicKeyInfo
     )
 
-# Karşı tarafa gelen PEM baytlarını EC Public Key nesnesine çevirir.
+# Karşı taraftan gelen PEM baytlarını eliptik eğri Public Key nesnesine çevirir.
 def load_peer_ecdh_public_key(pem_bytes: bytes):
     return serialization.load_pem_public_key(pem_bytes)
 
-#ECDH ile kendi özel ve karşı tarafın açık anahtarından ortak bir gizli nokta hesaplar 16 baytlık AES-128 anahtarı türetir.
+# Kendi gizli Private Key'i ile karşı tarafın Public Key'ini eliptik eğride birleştirip aynı ortak noktayı bulur ve HKDF ile 16 baytlık AES-128 şifresi türetir.
 def derive_ecdh_shared_key(private_key, peer_public_key) -> bytes:
-    shared_point = private_key.exchange(ec.ECDH(), peer_public_key)
-    derived_aes_key = HKDF(
+    shared_point = private_key.exchange(ec.ECDH(), peer_public_key)  # İki tarafta da aynı çıkan ortak eliptik eğri sırrı
+    derived_aes_key = HKDF(  # Ortak sırrı tam 16 baytlık (128-bit) AES anahtarına dönüştürür
         algorithm=hashes.SHA256(),
         length=16,
         salt=None,

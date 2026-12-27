@@ -77,31 +77,30 @@ def server_dh_handshake(client_sock, recv_exact, start_time):
 
     return aes_key
 
-# Diffie-Hellman parametrelerini üretir.(sunucu tarafında ilk adım)
+# Diffie-Hellman ortak asal parametrelerini üretir (sunucu tarafında ilk adım - 2048-bit güvenli asal üretimi zaman alır).
 def generate_dh_parameters():
-    # Hızlı olması için standart 2048-bit Diffie-Hellman parametre grubu kullanılır
     return dh.generate_parameters(generator=2, key_size=2048)
 
-# Diffie-Hellman özel anahtarı üretir.
+# Verilen ortak parametreler üzerinde tarafın kendi gizli DH Private Key'ini üretir (kimseye gönderilmez).
 def generate_dh_private_key(parameters):
     return parameters.generate_private_key()
 
-# Karşı tarafa göndermek için Public Key'i PEM formatına çevirir.
+# Karşı tarafa ağdan göndermek için Private Key'den eşleşen DH Public Key'i çıkarıp PEM baytlarına çevirir.
 def get_dh_public_bytes(private_key):
     return private_key.public_key().public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo
     )
 
-# Karşı taraftan gelen PEM formatındaki Public Key'i yükler.
+# Karşı taraftan ağ üzerinden gelen PEM formatındaki DH Public Key'i yükler.
 def load_peer_public_key(pem_data):
     return serialization.load_pem_public_key(pem_data)
 
-#Kendi özel anahtarın ile karşı tarafın açık anahtarını birleştirip 16 baytlık (128-bit) ortak bir AES şifreleme anahtarı türetir.
+# Kendi gizli Private Key'i ile karşı tarafın gönderdiği Public Key'i matematiksel olarak birleştirip 16 baytlık (128-bit) ortak AES şifresi türetir.
 def derive_shared_key(private_key, peer_public_key):
-    shared_secret = private_key.exchange(peer_public_key)
+    shared_secret = private_key.exchange(peer_public_key)  # İki bilgisayarda da birebir aynı çıkan ortak sır
     
-    # AES-128 veya AES anahtarı elde etmek için HKDF (Hash-based Key Derivation Function) kullanıyoruz
+    # Ortak sırrı HKDF (SHA-256) özetleme fonksiyonundan geçirerek tam 16 baytlık AES-128 anahtarına dönüştürür
     derived_key = HKDF(
         algorithm=hashes.SHA256(),
         length=16,  # 16 bayt = 128-bit AES anahtarı
