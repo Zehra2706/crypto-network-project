@@ -33,6 +33,7 @@ from crypto.ml_kem_handler import encapsulate_ml_kem
 from crypto.aes_handler import AESHandler
 
 # Flask Web uygulaması ve tarayıcıyla canlı haberleşmeyi sağlayan SocketIO kurulumu
+# max_http_buffer_size=50MB: büyük PDF dosyaları aktarılabilsin diye; ping_timeout=180: DH 50-60 sn sürerken bağlantı kopmasın diye
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.config['SECRET_KEY'] = 'client_secret_key_crypto_2026'
 app.config['TEMPLATES_AUTO_RELOAD'] = True

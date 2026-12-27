@@ -10,11 +10,12 @@ from datetime import datetime
 from flask import Flask, render_template, jsonify, send_from_directory, request
 from flask_socketio import SocketIO, emit
 
-# Proje ana dizinini sys.path'e ekle
+# Üst klasörü (crypto-network-project) Python arama listesine ekler ki crypto klasöründeki dosyaları bulabilsin
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+# crypto klasöründen 4 anahtar dağıtım yönteminin fonksiyonlarını ve AES şifreleme yöneticisini içeri aktarır
 from crypto.diffie_helman_handler import (
     generate_dh_parameters,
     generate_dh_private_key,
@@ -32,35 +33,37 @@ from crypto.rsa_handler import generate_rsa_keys, get_public_key_pem, decrypt_ae
 from crypto.ml_kem_handler import generate_ml_kem_keypair, decapsulate_ml_kem
 from crypto.aes_handler import AESHandler
 
+# Sunucu Web ekranını (server.html) sunacak Flask uygulaması ve tarayıcıyla canlı haberleşecek SocketIO nesnesi
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.config['SECRET_KEY'] = 'server_secret_key_crypto_2026'
 socketio = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
-TCP_HOST = "0.0.0.0"
-TCP_PORT = 12345
-DISCOVERY_PORT = 12346
-WEB_PORT = 5000
+TCP_HOST = "0.0.0.0"      # 0.0.0.0: Sadece kendi bilgisayarından değil, aynı ağdaki diğer bilgisayarlardan gelen bağlantıları da kabul et
+TCP_PORT = 12345          # İstemcilerle anahtar, mesaj ve PDF alışverişi yaptığımız asıl TCP kapısı
+DISCOVERY_PORT = 12346    # Terminal istemcisinin sunucu IP'sini ağda otomatik bulması için kullandığımız UDP kapısı
+WEB_PORT = 5000           # Sunucu kontrol ekranının tarayıcıda açıldığı port (http://localhost:5000)
 
+# Sunucu üzerinden geçen PDF dosyalarının bir kopyasının kaydedileceği klasörü hazırlar (server_ui/server_received)
 SERVER_STORAGE_DIR = os.path.join(os.path.dirname(__file__), "server_received")
 os.makedirs(SERVER_STORAGE_DIR, exist_ok=True)
 
-# Sunucu Durum Yönetimi
-MAX_CLIENTS = 2
-clients = []
-pending_clients = {}
-client_aes_keys = {}
-client_aes_types = {}
-client_meta = {}
-server_metrics = []
-traffic_logs = []
-lock = threading.RLock()  # RLock: aynı thread kendi kilidini tekrar alabilir (deadlock önleme)
+# Sunucunun çalışma süresince bağlı istemcileri ve anahtarlarını hafızada (RAM'de) tuttuğu listeler ve sözlükler
+MAX_CLIENTS = 2           # Odaya aynı anda en fazla 2 istemci bağlanabilir
+clients = []              # El sıkışması bitmiş, aktif mesajlaşan istemcilerin soket listesi
+pending_clients = {}      # Kapıdan girmiş ama henüz el sıkışması (örn. 56 sn süren DH) bitmemiş istemcileri tutar (3. kişinin sızmasını önler)
+client_aes_keys = {}      # Her istemci soketine karşılık onun 16 baytlık gizli AES oturum anahtarını tutar (Anahtar 1 ve Anahtar 2 ayrıdır)
+client_aes_types = {}     # Her istemcinin AES türünü tutar: True ise Manuel CBC, False ise Kütüphaneli GCM
+client_meta = {}          # Sol paneldeki istemci kartlarında gösterilecek ad, IP, mod, paket sayacı bilgilerini tutar
+server_metrics = []       # Sağ paneldeki Ölçüm Geçmişi tablosuna yazılan el sıkışma süre ve boyut kayıtları
+traffic_logs = []         # Sunucu Logları sekmesinde gösterilen olay kayıtları
+lock = threading.RLock()  # İki istemci aynı anda bağlanırken veya mesaj atarken sözlüklerin karışmasını önleyen kilit (RLock deadlock'u önler)
 
-active_mode = None
-active_crypto_choice = None
-server_running = True
-tcp_active = False
-udp_listener_started = False
-tcp_server_sock = None
+active_mode = None            # İlk bağlanan istemcinin belirlediği oda modu ('1': Güvensiz, '2': Güvenli; kimse yoksa None)
+active_crypto_choice = None   # İlk bağlanan istemcinin seçtiği anahtar dağıtım yöntemi
+server_running = True         # Program açık olduğu sürece True kalır
+tcp_active = False            # İlk açılışta 12345 kapısı kapalıdır (False); ekranda 'Sunucuyu Başlat'a basınca True olur
+udp_listener_started = False  # UDP 12346 keşif dinleyicisinin sadece bir kere başlatılmasını kontrol eder
+tcp_server_sock = None        # 12345 portunu dinleyen ana TCP sunucu soketi
 
 METHOD_NAMES = {
     "1": "RSA-2048",
@@ -80,6 +83,7 @@ AES_TYPE_NAMES = {
     "2": "Manuel / Kütüphanesiz AES-128 (CBC)"
 }
 
+# Sunucuda gerçekleşen her önemli olayı (bağlantı, el sıkışma, mesaj, hata) hem listeye kaydeder hem de Web ekranındaki log sekmesine canlı yollar
 def log_event(level, message, details=None):
     entry = {
         "time": datetime.now().strftime("%H:%M:%S.%f")[:-3],
@@ -89,18 +93,20 @@ def log_event(level, message, details=None):
     }
     with lock:
         traffic_logs.append(entry)
-        if len(traffic_logs) > 500:
+        if len(traffic_logs) > 500:  # Hafıza şişmesin diye en son 500 log kaydını tutar
             traffic_logs.pop(0)
     try:
-        socketio.emit('server_log', entry)
+        socketio.emit('server_log', entry)  # Tarayıcıdaki server.html ekranına anlık log satırı gönderir
     except Exception:
         pass
 
+# Bağlı istemci kartlarını, AES anahtarı önizlemelerini, kaydedilen PDF listesini ve sunucu durumunu tarayıcı ekranına topluca gönderip günceller
 def broadcast_state():
     with lock:
         client_list = []
         for s, m in client_meta.items():
             has_key = s in client_aes_keys
+            # Güvenli moddaysa 16 baytlık AES anahtarının ilk 12 hex karakterini (örn. a3f19c...) kartta önizleme olarak gösterir
             key_preview = client_aes_keys[s].hex()[:12] + "..." if has_key else "Yok (Açık İletişim)"
             aes_type_text = (
                 "Manuel AES-128 (CBC)" if client_aes_types.get(s) else "Kütüphaneli AES-128 (GCM)"
@@ -117,6 +123,7 @@ def broadcast_state():
                 "packets_out": m.get("packets_out", 0)
             })
 
+        # server_received klasörüne kaydedilmiş PDF dosyalarını okuyup sol alttaki Dosya Deposu listesini hazırlar
         files = []
         try:
             for f in os.listdir(SERVER_STORAGE_DIR):
@@ -141,50 +148,50 @@ def broadcast_state():
             "files": sorted(files, key=lambda x: x["mtime"], reverse=True)
         }
     try:
-        socketio.emit('state_update', state)
+        socketio.emit('state_update', state)  # Hazırlanan güncel durum paketini tarayıcıdaki server.html'e yollar
     except Exception:
         pass
 
-# Verinin tamamı eksiksiz gönderilene kadar döngüyle TCP soketine yazar
+# Büyük PDF dosyaları tek seferde gitmeyebileceği için tüm baytlar eksiksiz gönderilene kadar döngüyle TCP soketine yazar
 def send_all(sock, data):
     total_sent = 0
     while total_sent < len(data):
-        sent = sock.send(data[total_sent:])
+        sent = sock.send(data[total_sent:])  # Kalan kısmı gönderir ve kaç bayt gittiğini alır
         if sent == 0:
             raise RuntimeError("Soket bağlantısı koptu.")
         total_sent += sent
 
-# TCP bayt akışı olduğu için tam istenen bayt sayısı (num_bytes) dolana kadar okuma yapar
+# TCP bayt akışı olduğu için paketler parçalı gelebilir; tam istenen bayt sayısı (num_bytes) dolana kadar döngüyle okuma yapar
 def recv_exact(sock, num_bytes):
     data = bytearray()
     while len(data) < num_bytes:
-        packet = sock.recv(num_bytes - len(data))
+        packet = sock.recv(num_bytes - len(data))  # Eksik kalan bayt sayısı kadar okur
         if not packet:
-            return None
+            return None  # Karşı taraf bağlantıyı kapattıysa None döner
         data.extend(packet)
     return bytes(data)
 
-# Bağlantı başlangıcındaki tanıtım satırlarını '\n' karakterine kadar 1'er bayt okuyarak birbirinden ayırır (TCP paket birleşmesini önler)
+# Bağlantı başlangıcındaki 4 tanıtım satırını '\n' görene kadar 1'er bayt okuyarak ayırır (TCP paket birleşmesi sorununu çözer)
 def recv_line(sock, max_len=4096):
     data = bytearray()
     while len(data) < max_len:
-        ch = sock.recv(1)
+        ch = sock.recv(1)  # Tek tek 1 bayt okur ki arkadaki diğer satırın baytlarını yutmasın
         if not ch:
             return None
-        if ch == b'\n':
+        if ch == b'\n':  # Satır sonu karakterini görünce o satırı metne çevirip teslim eder
             return data.decode('utf-8', errors='replace').strip()
         data.extend(ch)
     raise ValueError("Satir uzunlugu siniri asildi.")
 
-# El sıkışma paketlerinde önce 4 baytlık uzunluk başlığını, ardından tam o boyuttaki anahtar/kapsül verisini okur
+# El sıkışma sırasında gelen anahtar paketlerinde önce ilk 4 bayttan boyutu öğrenir, ardından tam o boyuttaki anahtar verisini okur
 def recv_frame(sock):
-    size_data = recv_exact(sock, 4)
+    size_data = recv_exact(sock, 4)  # İlk 4 baytlık uzunluk başlığını okur
     if not size_data:
         raise ConnectionError("Baglanti kapandi.")
-    size = int.from_bytes(size_data, byteorder='big')
+    size = int.from_bytes(size_data, byteorder='big')  # 4 baytı tam sayıya çevirir
     if size <= 0 or size > 10 * 1024 * 1024:
         raise ValueError("Gecersiz paket boyutu.")
-    payload = recv_exact(sock, size)
+    payload = recv_exact(sock, size)  # Tam o uzunluktaki açık anahtar / şifreli anahtar gövdesini eksiksiz okur
     if not payload:
         raise ConnectionError("Baglanti kapandi.")
     return payload, size
@@ -391,37 +398,40 @@ def handle_client(client_sock, addr):
 
         client_sock.sendall(b'O')  # Tüm kontroller başarılıysa istemciye 'O' (Onay) baytını gönderir
 
-        # Güvenli Mod El Sikisma
+        # Güvenli Mod ('2') seçildiyse istemciyle ortak 16 baytlık AES-128 oturum anahtarı oluşturmak için el sıkışma başlar
         metric_record = None
         if mode_choice == "2":
-            use_manual = (aes_type == "2")
+            use_manual = (aes_type == "2")  # '2' ise Manuel CBC (True), '1' ise Kütüphaneli GCM (False)
             aes_label = AES_TYPE_NAMES.get(aes_type, "Kütüphaneli AES-128 (GCM)")
             with lock:
-                client_aes_types[client_sock] = use_manual
+                client_aes_types[client_sock] = use_manual  # Bu istemcinin hangi AES modunu kullandığını sözlüğe not alır
             log_event("HANDSHAKE", "{} icin Guvenli El Sikisma basliyor (Yontem: {}, {})".format(
                 client_name, METHOD_NAMES.get(crypto_choice, crypto_choice), aes_label))
-            start_time = time.perf_counter()
+            start_time = time.perf_counter()  # Toplam el sıkışma süresini ölçmek için kronometreyi başlatır
 
             if crypto_choice == '1':
-                # RSA-2048: Sunucu RSA anahtar çifti üretir, açık anahtarı gönderir, istemciden gelen şifreli AES anahtarını özel anahtarıyla çözer
+                # Yöntem 1 - RSA-2048: Sunucu anahtar çifti üretir, açık kilidi yollar, istemcinin kilitlediği AES şifresini özel anahtarıyla açar
                 gen_start = time.perf_counter()
-                private_key, public_key = generate_rsa_keys()
-                pem_public_key = get_public_key_pem(public_key)
-                gen_time = (time.perf_counter() - gen_start) * 1000
+                private_key, public_key = generate_rsa_keys()  # 2048-bit RSA özel ve açık anahtar çiftini üretir
+                pem_public_key = get_public_key_pem(public_key)  # Açık anahtarı ağdan göndermek için 451 baytlık PEM formatına çevirir
+                gen_time = (time.perf_counter() - gen_start) * 1000  # Anahtar üretim süresini ms cinsinden hesaplar
 
+                # Sunucu açık anahtarının önce 4 baytlık uzunluğunu, ardından kendisini istemciye gönderir (Private Key gizli kalır)
                 client_sock.sendall(len(pem_public_key).to_bytes(4, byteorder='big'))
                 client_sock.sendall(pem_public_key)
 
+                # İstemcinin üretip RSA-OAEP ile kilitlediği 256 baytlık şifreli AES anahtarını okur
                 encrypted_aes_key, _ = recv_frame(client_sock)
 
                 dec_start = time.perf_counter()
-                aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]
+                aes_key = decrypt_aes_key(private_key, encrypted_aes_key)[:16]  # Özel anahtarla kilidi açıp 16 bayt AES-128 şifresini alır
                 dec_time = (time.perf_counter() - dec_start) * 1000
                 total_time = (time.perf_counter() - start_time) * 1000
 
                 with lock:
                     client_aes_keys[client_sock] = aes_key  # Bu istemcinin oturum anahtarını sözlüğe kaydeder
 
+                # Sağ paneldeki Ölçüm Geçmişi tablosu için süreleri ve iki yönlü toplam paket boyutunu (455 + 260 = 715 B) kaydeder
                 metric_record = {
                     "method": "RSA-2048",
                     "client": client_name,
@@ -437,20 +447,23 @@ def handle_client(client_sock, addr):
                 log_event("METRIC", "RSA-2048 El Sikismasi Tamamlandi ({:.2f} ms)".format(total_time), metric_record)
 
             elif crypto_choice == '2':
-                # DH 2048: Sunucu 2048-bit asal parametreleri ve kendi DH çiftini üretir, açık anahtarlar değişilir ve ortak AES anahtarı türetilir
+                # Yöntem 2 - Diffie-Hellman 2048: Şifre ağdan hiç gönderilmez; açık anahtarlar değişilir ve iki taraf ortak AES şifresini hesaplar
                 gen_start = time.perf_counter()
-                dh_params = generate_dh_parameters()
-                server_dh_private = generate_dh_private_key(dh_params)
-                server_dh_public_bytes = get_dh_public_bytes(server_dh_private)
+                dh_params = generate_dh_parameters()  # 2048-bit güvenli asal parametre üretir (~50-60 sn süren işlem budur)
+                server_dh_private = generate_dh_private_key(dh_params)  # Sunucunun gizli DH anahtarı (kimseye gönderilmez)
+                server_dh_public_bytes = get_dh_public_bytes(server_dh_private)  # Ağdan gönderilecek PEM açık anahtar
                 gen_time = (time.perf_counter() - gen_start) * 1000
 
+                # Sunucu DH açık anahtarını (4 bayt boyut + PEM) istemciye gönderir
                 client_sock.sendall(len(server_dh_public_bytes).to_bytes(4, byteorder='big'))
                 client_sock.sendall(server_dh_public_bytes)
 
+                # İstemcinin aynı asal grupta ürettiği DH açık anahtarını okur
                 client_dh_public_pem, client_pub_size = recv_frame(client_sock)
 
                 deriv_start = time.perf_counter()
                 client_dh_public_key = load_peer_public_key(client_dh_public_pem)
+                # Kendi gizli anahtarı + istemcinin açık anahtarı ile ortak sırrı bulup HKDF-SHA256 üzerinden 16 bayt AES-128 anahtarı türetir
                 aes_key = derive_shared_key(server_dh_private, client_dh_public_key)[:16]
                 deriv_time = (time.perf_counter() - deriv_start) * 1000
                 total_time = (time.perf_counter() - start_time) * 1000
@@ -473,7 +486,7 @@ def handle_client(client_sock, addr):
                 log_event("METRIC", "Diffie-Hellman El Sikismasi Tamamlandi ({:.2f} ms)".format(total_time), metric_record)
 
             elif crypto_choice == '3':
-                # ECC ECDH: Sunucu SECP256R1 eğrisinde anahtar çifti üretir, açık anahtarlar değişilir ve ortak AES anahtarı türetilir
+                # Yöntem 3 - ECC / ECDH: DH ile aynı mantığı hazır 256-bit SECP256R1 eliptik eğrisinde çok hızlı (~0.25 ms, 364 B) uygular
                 gen_start = time.perf_counter()
                 server_ecdh_private = generate_ecdh_private_key()
                 server_ecdh_public_bytes = get_ecdh_public_bytes(server_ecdh_private)
@@ -486,7 +499,7 @@ def handle_client(client_sock, addr):
 
                 deriv_start = time.perf_counter()
                 client_ecdh_public_key = load_peer_ecdh_public_key(client_ecdh_public_pem)
-                aes_key = derive_ecdh_shared_key(server_ecdh_private, client_ecdh_public_key)[:16]
+                aes_key = derive_ecdh_shared_key(server_ecdh_private, client_ecdh_public_key)[:16]  # HKDF ile 16 bayt AES-128 anahtarı
                 deriv_time = (time.perf_counter() - deriv_start) * 1000
                 total_time = (time.perf_counter() - start_time) * 1000
 
@@ -508,7 +521,7 @@ def handle_client(client_sock, addr):
                 log_event("METRIC", "ECC El Sikismasi Tamamlandi ({:.2f} ms)".format(total_time), metric_record)
 
             elif crypto_choice == '4':
-                # ML-KEM-768 (Kyber): Sunucu Kyber anahtar çifti üretip açık anahtarı gönderir, istemciden gelen kapsülü özel anahtarıyla açar
+                # Yöntem 4 - Kyber (ML-KEM-768): Kuantum dayanıklı KEM; 1184B açık anahtar yollar, gelen 1088B kapsülü özel anahtarla açar
                 gen_start = time.perf_counter()
                 server_ml_kem_pub, server_ml_kem_priv = generate_ml_kem_keypair()
                 gen_time = (time.perf_counter() - gen_start) * 1000
@@ -519,7 +532,7 @@ def handle_client(client_sock, addr):
                 ciphertext, cipher_size = recv_frame(client_sock)
 
                 dec_start = time.perf_counter()
-                aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]
+                aes_key = decapsulate_ml_kem(server_ml_kem_priv, ciphertext)[:16]  # 32B ortak sırrın ilk 16 baytını AES-128 anahtarı yapar
                 dec_time = (time.perf_counter() - dec_start) * 1000
                 total_time = (time.perf_counter() - start_time) * 1000
 
@@ -566,14 +579,14 @@ def handle_client(client_sock, addr):
 
         # Mesaj dinleme ve yönlendirme döngüsü: İstemciden paket geldikçe boyutu okuyup forward_data ile diğer istemciye iletir
         while server_running and tcp_active:
-            raw_size = recv_exact(client_sock, 4)
+            raw_size = recv_exact(client_sock, 4)  # Gelen paketin en başındaki 4 baytlık uzunluk bilgisini okur
             if not raw_size:
                 break
-            msg_size = struct.unpack("!I", raw_size)[0]
-            payload = recv_exact(client_sock, msg_size)
+            msg_size = struct.unpack("!I", raw_size)[0]  # 4 baytlık Big-Endian sayıyı çözüp kaç bayt veri geleceğini öğrenir
+            payload = recv_exact(client_sock, msg_size)  # Tam o boyuttaki şifreli (veya düz) paketi eksiksiz okur
             if not payload:
                 break
-            forward_data(client_sock, payload, client_name)
+            forward_data(client_sock, payload, client_name)  # Paketi çözüp, loglayıp/kaydedip diğer istemciye yönlendirir
 
     except ConnectionResetError:
         pass
